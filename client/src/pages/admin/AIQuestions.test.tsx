@@ -176,7 +176,7 @@ it('shows one coding step at a time and completes staged generation, execution v
     ),
   );
   await user.click(screen.getByRole('button', { name: 'Next' }));
-  await user.click(screen.getByRole('button', { name: 'Verify solution against test cases' }));
+  await user.click(screen.getByRole('button', { name: 'Check all test cases' }));
   await user.click(screen.getByRole('button', { name: 'Solution test runner' }));
   await waitFor(() =>
     expect(screen.getByRole('region', { name: 'Test solution' })).toBeInTheDocument(),

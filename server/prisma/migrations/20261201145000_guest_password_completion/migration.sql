@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "guestPasswordSet" BOOLEAN NOT NULL DEFAULT false;

@@ -55,6 +55,7 @@ interface AuthContextType {
   signInWithToken: (user: AuthUser, token: string, refreshToken?: string) => void;
   logout: () => void;
   updateProfile: (updates: Pick<AuthUser, 'name'>) => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -105,6 +106,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     persistUser(data.user, data.token);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const { data } = await api.get('/auth/me');
+    setUser(data.user);
+    persistUser(data.user, localStorage.getItem(TOKEN_KEY));
+  }, []);
+
   // Validate token on mount
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -132,8 +139,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithToken,
       logout,
       updateProfile,
+      refreshUser,
     }),
-    [user, authError, login, signInWithToken, logout, updateProfile],
+    [user, authError, login, signInWithToken, logout, updateProfile, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -16,7 +16,8 @@ model User {
   password  String   // bcrypt hash
   role      String   @default("candidate") // "admin" | "interviewer" | "candidate"
   emailVerifiedAt DateTime?
-  isGuest   Boolean  @default(false) // joined through an invite link; no usable password
+  isGuest   Boolean  @default(false) // invitation account pending its first assessment submission
+  guestPasswordSet Boolean @default(false) // guest explicitly created reusable login credentials
   createdAt DateTime @default(now())
 
   inviteRedemptions InviteRedemption[]

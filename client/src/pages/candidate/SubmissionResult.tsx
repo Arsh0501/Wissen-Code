@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { apiError, getSubmissionResults, finishSession } from '../../services/api';
+import { apiError, getSubmissionResults } from '../../services/api';
 import {
   formatDate,
   formatDuration,
@@ -165,8 +165,8 @@ export default function SubmissionResult() {
   }
 
   useEffect(() => {
-    if (!result?.resultsPending || result.gradingFailed) return;
-    const timer = setTimeout(() => void loadResults(true), 2500);
+    if (!result?.resultsPending) return;
+    const timer = setTimeout(() => void loadResults(true), result.gradingFailed ? 15000 : 2500);
     return () => clearTimeout(timer);
   }, [result, error]);
 
@@ -175,34 +175,13 @@ export default function SubmissionResult() {
     return (
       <main className="min-h-screen bg-surface-950 grid place-items-center p-5">
         <section className="card max-w-xl space-y-4">
-          <h1 className="text-2xl font-semibold">
-            {result.gradingFailed ? 'Grading needs a retry' : 'Your answers have been received'}
-          </h1>
+          <h1 className="text-2xl font-semibold">Assessment Submitted</h1>
           <p>
             {result.gradingFailed
-              ? 'The execution service could not finish grading. Your saved answers are preserved.'
-              : 'Grading is processing in the background. This page updates automatically.'}
+              ? 'Your answers are safely saved. The execution service is temporarily unavailable; grading will retry automatically in the background. You can close this page.'
+              : 'Your answers are safely saved. Grading is processing in the background, and this page updates automatically. You can close this page.'}
           </p>
           {error && <p role="alert">{error}</p>}
-          {result.gradingFailed && (
-            <button
-              className="btn-primary"
-              disabled={loading || !result.sessionId}
-              onClick={async () => {
-                try {
-                  setLoading(true);
-                  await finishSession(result.sessionId!);
-                  await loadResults(true);
-                } catch (error) {
-                  setError(apiError(error));
-                } finally {
-                  setLoading(false);
-                }
-              }}
-            >
-              Retry grading
-            </button>
-          )}
           <button className="btn-outline" onClick={() => void loadResults(true)}>
             Refresh status
           </button>

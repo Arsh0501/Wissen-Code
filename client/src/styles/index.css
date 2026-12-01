@@ -241,11 +241,11 @@
   }
 
   .question-pill-answered {
-    @apply question-pill border-emerald-500/50 bg-emerald-500/10 text-emerald-600;
+    @apply question-pill border-emerald-600 bg-emerald-600 text-on-accent hover:bg-emerald-500;
   }
 
   .question-pill-flagged {
-    @apply question-pill border-amber-500/50 bg-amber-500/10 text-amber-600;
+    @apply question-pill border-amber-400/60 bg-amber-400/20 text-amber-600 hover:bg-amber-400/30;
   }
 
   .sample-box {
@@ -848,4 +848,16 @@ body:has(.ai-question-studio) *::-webkit-scrollbar {
 body:has(.ai-question-studio) .monaco-editor .scrollbar {
   opacity: 0 !important;
   pointer-events: none;
+}
+/* Follow the app's selected theme rather than the operating system theme. */
+.assessment-submit-notice {
+  color: #1e3a8a;
+  background-color: #eff6ff;
+  border-color: #93b4e4;
+}
+
+:root[data-theme='dark'] .assessment-submit-notice {
+  color: #bfdbfe;
+  background-color: rgb(96 165 250 / 0.1);
+  border-color: rgb(96 165 250 / 0.35);
 }

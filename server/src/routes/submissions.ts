@@ -1,4 +1,3 @@
-import { asynchronousGrading, gradingQueue } from '../platform/jobs/grading-jobs';
 import prisma from '../database/prisma';
 import { canAccessAssessment } from '../services/assessments/guest-access';
 import { Router, Request, Response } from 'express';
@@ -37,11 +36,7 @@ router.get('/:assessmentId/:candidateName', async (req: Request, res: Response) 
       orderBy: { startedAt: 'desc' },
       include: { assessment: true },
     });
-    let gradingFailed = session?.gradingStatus === 'failed';
-    if (session?.finishedAt && session.gradingStatus !== 'completed' && asynchronousGrading()) {
-      const job = await gradingQueue().getJob(`attempt-${session.id}`);
-      gradingFailed = !job || (await job.getState()) === 'failed';
-    }
+    const gradingFailed = session?.gradingStatus === 'failed';
     if (session?.finishedAt && session.gradingStatus !== 'completed')
       return res.status(202).json({
         assessmentId,

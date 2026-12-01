@@ -6,6 +6,7 @@ import prisma from '../database/prisma';
 import { sendOtpMail } from '../platform/mail/verification-mail';
 import { authenticate, signToken } from '../middleware/auth';
 import { accessRoles, type AccessRole } from '../platform/auth/permissions';
+import { promoteSubmittedGuest } from '../services/assessments/guest-completion';
 
 const router = Router();
 
@@ -138,9 +139,9 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
+      where: { email: email.trim().toLowerCase() },
     });
-    if (!user || user.isGuest) {
+    if (!user) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
@@ -149,9 +150,41 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const sessionData = await createSessionForUser(user.id, user.email, user.name, user.role);
-    if ('error' in sessionData) {
-      return res.status(403).json({ error: sessionData.error });
+    const sessionData = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      const current = await tx.user.findUnique({ where: { id: user.id } });
+      // Do not authenticate an old password if it was changed while bcrypt ran.
+      if (!current || current.password !== user.password)
+        return { error: 'Invalid email or password', status: 401 };
+      const session = await createSessionForUser(
+        current.id,
+        current.email,
+        current.name,
+        current.role,
+        current.isGuest,
+        undefined,
+        tx,
+      );
+      if ('error' in session) return { ...session, status: 403 };
+      if (current.isGuest && current.role === 'candidate') {
+        // A successful bcrypt check proves that this legacy guest owns the stored credentials.
+        // Only recover after the single-device check succeeds; blocked logins change nothing.
+        await tx.user.update({ where: { id: current.id }, data: { guestPasswordSet: true } });
+        const completed = await tx.assessmentSession.findFirst({
+          where: { candidateUserId: current.id, invalidatedAt: null, finishedAt: { not: null } },
+          select: { id: true },
+        });
+        if (completed) {
+          await promoteSubmittedGuest(tx, completed.id);
+          const authUser = { ...session.user, guest: false, guestAssessmentId: undefined };
+          const token = signToken(authUser);
+          return { ...session, user: authUser, token, accessToken: token };
+        }
+      }
+      return session;
+    });
+    if ('status' in sessionData) {
+      return res.status(sessionData.status).json({ error: sessionData.error });
     }
     res.json(sessionData);
   } catch (error) {

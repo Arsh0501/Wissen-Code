@@ -248,8 +248,20 @@ publicInviteRoutes.post('/:token/join', async (req: Request, res: Response) => {
 
     let user = await prisma.user.findUnique({ where: { email } });
     if (
+      user?.isGuest &&
+      !user.guestPasswordSet &&
+      typeof req.body.password === 'string' &&
+      !identity
+    ) {
+      return res.status(409).json({
+        error:
+          'This email already has a guest account. Use Forgot password to set up your login, then sign in.',
+        code: 'HAS_ACCOUNT',
+      });
+    }
+    if (
       user &&
-      !user.isGuest &&
+      (!user.isGuest || user.guestPasswordSet) &&
       (!identity || identity.id !== user.id || identity.role !== 'candidate')
     ) {
       // A real account must sign in with its password — a link can't be used to act as that account
@@ -328,17 +340,21 @@ publicInviteRoutes.post('/:token/join', async (req: Request, res: Response) => {
             email,
             password: passwordHash,
             role: 'candidate',
-            isGuest: false,
+            isGuest: true,
+            guestPasswordSet: true,
           },
         });
         await tx.inviteRedemption.create({ data: { inviteId: invite.id, userId: candidate.id } });
+        await tx.guestAssessmentParticipation.create({
+          data: { userId: candidate.id, assessmentId: invite.assessmentId },
+        });
         const session = await createSessionForUser(
           candidate.id,
           candidate.email,
           candidate.name,
           candidate.role,
-          false,
-          undefined,
+          true,
+          invite.assessmentId,
           tx,
         );
         if ('error' in session)

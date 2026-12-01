@@ -55,9 +55,25 @@ test('coding wizard isolates LLM stages, preserves checkpoints, verifies indepen
     failJava = true,
     badTests = false,
     executionFailure = '';
+  let executionCalls = 0;
   const ai = (async (name: string, schema: z.ZodType, instructions: string, input: any) => {
     calls.push(name);
     assert.doesNotThrow(() => zodTextFormat(schema, name));
+    if (name === 'coding_case_diagnosis') {
+      assert.ok(input.solution.code);
+      assert.ok(input.starter.code);
+      assert.equal(input.testCase.expectedOutput, 'wrong');
+      assert.equal(input.execution.actualOutput, '-5');
+      assert.match(instructions, /exactly ONE/);
+      return {
+        verdict: 'test_case',
+        confidence: 'high',
+        explanation: 'The identity function must return the input unchanged.',
+        evidence: ['For input -5 the problem requires output -5.'],
+        suggestedAction: 'Correct the expected output to -5 after checking the specification.',
+        suggestedExpectedOutput: '-5',
+      };
+    }
     if (name === 'coding_wizard_question') {
       assert.ok(!('requestedLanguages' in input));
       assert.match(instructions, /only/i);
@@ -91,6 +107,7 @@ test('coding wizard isolates LLM stages, preserves checkpoints, verifies indepen
     throw new Error(`Unexpected AI stage ${name}`);
   }) as typeof structuredAI;
   const execute = (async (input) => {
+    executionCalls++;
     if (executionFailure === 'unavailable') throw new Error('Test judge unavailable');
     if (executionFailure === 'compile')
       return {
@@ -325,6 +342,33 @@ test('coding wizard isolates LLM stages, preserves checkpoints, verifies indepen
       )
     ).body;
     const beforeFailure = await prisma.aIQuestionDraft.findUniqueOrThrow({ where: { id: one.id } });
+    const callsBeforeSingle = executionCalls;
+    const single = await request(`/drafts/${one.id}/verify-case`, {
+      revision: one.revision,
+      index: 0,
+      testCase: { input: '-5', expectedOutput: '-5' },
+    });
+    assert.equal(single.status, 200);
+    assert.equal(single.body.execution.passed, true);
+    assert.equal(single.body.execution.actualOutput, '-5');
+    assert.equal(executionCalls, callsBeforeSingle + 1);
+    const singleMismatch = await request(`/drafts/${one.id}/verify-case`, {
+      revision: one.revision,
+      index: 0,
+      testCase: { input: '-5', expectedOutput: 'wrong' },
+    });
+    assert.equal(singleMismatch.status, 200);
+    assert.equal(singleMismatch.body.execution.passed, false);
+    assert.equal(singleMismatch.body.execution.expectedOutput, 'wrong');
+    const afterSingle = await prisma.aIQuestionDraft.findUniqueOrThrow({ where: { id: one.id } });
+    assert.deepEqual(afterSingle, beforeFailure);
+    const staleSingle = await request(`/drafts/${one.id}/verify-case`, {
+      revision: one.revision + 1,
+      index: 0,
+      testCase: { input: '-5', expectedOutput: '-5' },
+    });
+    assert.equal(staleSingle.status, 409);
+    assert.equal(executionCalls, callsBeforeSingle + 2);
     const failed = await request(`/drafts/${one.id}/verify-reference`, {
       revision: one.revision,
       mode: 'generated',
@@ -356,6 +400,48 @@ test('coding wizard isolates LLM stages, preserves checkpoints, verifies indepen
     assert.equal(unavailable.body.executions.length, 10);
     assert.match(unavailable.body.executions[0].details, /Test judge unavailable/);
     executionFailure = '';
+    const beforeDiagnosis = await prisma.aIQuestionDraft.findUniqueOrThrow({
+      where: { id: one.id },
+    });
+    const advice = await request(`/coding/${one.id}/diagnose-case`, {
+      revision: one.revision,
+      index: 0,
+    });
+    assert.equal(advice.status, 200, advice.body.error);
+    assert.equal(advice.body.diagnosis.verdict, 'test_case');
+    assert.equal(advice.body.execution.expectedOutput, 'wrong');
+    assert.equal(advice.body.execution.actualOutput, '-5');
+    assert.equal(advice.body.index, 0);
+    assert.equal(advice.body.revision, one.revision);
+    const afterDiagnosis = await prisma.aIQuestionDraft.findUniqueOrThrow({
+      where: { id: one.id },
+    });
+    assert.deepEqual(afterDiagnosis.content, beforeDiagnosis.content);
+    assert.equal(afterDiagnosis.revision, beforeDiagnosis.revision);
+    assert.deepEqual(afterDiagnosis.referenceVerification, beforeDiagnosis.referenceVerification);
+    const diagnosisCalls = calls.filter((name) => name === 'coding_case_diagnosis').length;
+    assert.equal(
+      (
+        await request(
+          `/coding/${one.id}/diagnose-case`,
+          { revision: one.revision, index: 0 },
+          'POST',
+          'candidate',
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await request(`/coding/${one.id}/diagnose-case`, { revision: one.revision + 1, index: 0 }))
+        .status,
+      409,
+    );
+    assert.equal(
+      (await request(`/coding/${one.id}/diagnose-case`, { revision: one.revision, index: 29 }))
+        .status,
+      400,
+    );
+    assert.equal(calls.filter((name) => name === 'coding_case_diagnosis').length, diagnosisCalls);
     const afterFailure = await prisma.aIQuestionDraft.findUniqueOrThrow({ where: { id: one.id } });
     assert.deepEqual(afterFailure.content, beforeFailure.content);
     assert.equal(afterFailure.revision, beforeFailure.revision);

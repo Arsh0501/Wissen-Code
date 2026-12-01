@@ -5,8 +5,34 @@ import prisma from '../database/prisma';
 import { gradeAnswer, computeEvaluation } from '../services/assessments/grading';
 import { canAccessAssessment } from '../services/assessments/guest-access';
 import { WorkflowError } from '../services/ai/structured-ai';
+import { promoteSubmittedGuest } from '../services/assessments/guest-completion';
+import type { executeCode } from '../services/execution/judge0';
 
 const router = Router();
+
+async function acceptSubmission(session: { id: number; candidateUserId: number | null }) {
+  return prisma.$transaction(async (tx) => {
+    if (session.candidateUserId)
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.candidateUserId} FOR UPDATE`;
+    const current = await tx.assessmentSession.findUnique({ where: { id: session.id } });
+    if (!current || current.invalidatedAt)
+      throw new WorkflowError(
+        'This attempt is no longer available. Return to the assessment.',
+        409,
+      );
+    await tx.assessmentSession.updateMany({
+      where: { id: session.id, finishedAt: null, invalidatedAt: null },
+      data: { finishedAt: new Date() },
+    });
+    await promoteSubmittedGuest(tx, session.id);
+  });
+}
+
+async function scheduleGrading(sessionId: number) {
+  await enqueueGrading(sessionId).catch((error) =>
+    console.error('Submission saved; grading queue will recover:', error.message),
+  );
+}
 
 // Reaching this many tab switches auto-submits the test (earlier switches only warn)
 export const MAX_TAB_SWITCHES = 3;
@@ -338,11 +364,8 @@ router.post('/:id/tab-switch', async (req: Request, res: Response) => {
     // Reaching the limit ends the test — enforced here so it can't be bypassed client-side
     if (count >= MAX_TAB_SWITCHES) {
       if (asynchronousGrading()) {
-        await prisma.assessmentSession.updateMany({
-          where: { id: session.id, finishedAt: null, invalidatedAt: null },
-          data: { finishedAt: new Date() },
-        });
-        await enqueueGrading(session.id);
+        await acceptSubmission(session);
+        await scheduleGrading(session.id);
       } else await finalizeSession(session.id);
       return res.json({ count, limit: MAX_TAB_SWITCHES, autoSubmitted: true });
     }
@@ -393,30 +416,39 @@ type FinalizeResult =
   | { status: 'not-found' };
 
 // Mark a session finished (once, atomically) and grade every saved draft against all test cases
-export async function finalizeSession(sessionId: number): Promise<FinalizeResult> {
+export async function finalizeSession(
+  sessionId: number,
+  dependencies: { execute?: typeof executeCode } = {},
+): Promise<FinalizeResult> {
   const existing = await prisma.assessmentSession.findUnique({
     where: { id: sessionId },
   });
   if (existing?.invalidatedAt) return { status: 'already-finished' };
   if (!existing) return { status: 'not-found' };
   if (existing.gradingStatus === 'completed') return { status: 'already-finished' };
-  const claimed = await prisma.assessmentSession.updateMany({
-    where: {
-      id: sessionId,
-      invalidatedAt: null,
-      OR: [
-        { gradingStatus: { in: ['pending', 'failed'] } },
-        {
-          gradingStatus: 'grading',
-          gradingStartedAt: { lt: new Date(Date.now() - 15 * 60000) },
-        },
-      ],
-    },
-    data: {
-      finishedAt: existing.finishedAt ?? new Date(),
-      gradingStatus: 'grading',
-      gradingStartedAt: new Date(),
-    },
+  const claimed = await prisma.$transaction(async (tx) => {
+    if (existing.candidateUserId)
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${existing.candidateUserId} FOR UPDATE`;
+    const claim = await tx.assessmentSession.updateMany({
+      where: {
+        id: sessionId,
+        invalidatedAt: null,
+        OR: [
+          { gradingStatus: { in: ['pending', 'failed'] } },
+          {
+            gradingStatus: 'grading',
+            gradingStartedAt: { lt: new Date(Date.now() - 15 * 60000) },
+          },
+        ],
+      },
+      data: {
+        finishedAt: existing.finishedAt ?? new Date(),
+        gradingStatus: 'grading',
+        gradingStartedAt: new Date(),
+      },
+    });
+    if (claim.count) await promoteSubmittedGuest(tx, sessionId);
+    return claim;
   });
   if (!claimed.count) throw new WorkflowError('Submission is being graded. Retry shortly.', 409);
   try {
@@ -441,6 +473,7 @@ export async function finalizeSession(sessionId: number): Promise<FinalizeResult
           });
           if (!heartbeat.count) throw new WorkflowError('Attempt was invalidated', 409);
         },
+        dependencies,
       );
     }
 
@@ -500,17 +533,23 @@ router.post('/:id/submit', async (req: Request, res: Response) => {
       return res.status(403).json({ error: 'This session belongs to another candidate' });
     if (!(await canAccessAssessment(req, session.assessmentId)))
       return res.status(403).json({ error: 'Assessment access denied' });
+    // A repeated candidate submission acknowledges receipt only. Manual evaluation
+    // requests belong to the admin endpoint and must not bypass retry backoff.
+    if (session.finishedAt)
+      return res.status(session.gradingStatus === 'completed' ? 200 : 202).json({
+        sessionId: session.id,
+        assessmentId: session.assessmentId,
+        resultsPending: session.gradingStatus !== 'completed',
+        message: 'Assessment already submitted. Results are processed in the background.',
+      });
     if (asynchronousGrading()) {
       if (session.gradingStatus === 'completed')
         return res.json({
           sessionId: session.id,
           message: 'Session already graded',
         });
-      await prisma.assessmentSession.updateMany({
-        where: { id: session.id, finishedAt: null, invalidatedAt: null },
-        data: { finishedAt: new Date() },
-      });
-      await enqueueGrading(session.id);
+      await acceptSubmission(session);
+      await scheduleGrading(session.id);
       return res.status(202).json({
         sessionId: session.id,
         assessmentId: session.assessmentId,

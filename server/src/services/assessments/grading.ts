@@ -19,6 +19,7 @@ export async function gradeAnswer(
   answer: Answer,
   sessionId?: number,
   onProgress?: () => Promise<void>,
+  dependencies: { execute?: typeof executeCode } = {},
 ) {
   await onProgress?.();
   await prisma.submission.deleteMany({
@@ -81,7 +82,7 @@ export async function gradeAnswer(
   for (const tc of testCases) {
     await onProgress?.();
     try {
-      const result = await executeCode({
+      const result = await (dependencies.execute ?? executeCode)({
         sourceCode: question?.questionType === 'sql' ? `${tc.input}\n${answer.code}` : answer.code,
         languageId: answer.languageId,
         stdin: question?.questionType === 'sql' ? '' : tc.input,
@@ -89,6 +90,11 @@ export async function gradeAnswer(
         cpuTimeLimit: question?.timeLimit || 5,
         memoryLimit: question?.memoryLimit || 256000,
       });
+
+      if ([1, 2, 13].includes(result.status.id))
+        throw new Error(
+          `Execution provider did not return a final result: ${result.status.description}`,
+        );
 
       const actualOutput = (result.stdout || '').trim();
       const passed = result.status.id === 3 && actualOutput === tc.expectedOutput.trim();
@@ -122,6 +128,8 @@ export async function gradeAnswer(
         },
       });
       testCaseResults.push({ ...tcResult, isSample: tc.isSample });
+      // Stop on a provider outage; do not make every remaining case hit the same failure.
+      break;
     }
   }
 

@@ -350,7 +350,27 @@ export async function finishSession(sessionId: number): Promise<any> {
 // ---- Admin Reports ----
 
 export interface CandidateSubmissionSummary extends CandidateSummary {
-  session: { finishedAt: string | null; startedAt: string } | null;
+  session: { finishedAt: string | null; startedAt: string; gradingStatus?: string } | null;
+}
+
+export interface AssessmentEvaluationSummary {
+  requested: number;
+  queued: number;
+  alreadyQueued: number;
+  alreadyGrading: number;
+  completed: number;
+  notSubmitted: number;
+}
+
+export async function evaluateAssessment(
+  assessmentId: number,
+  sessionId?: number,
+): Promise<AssessmentEvaluationSummary> {
+  const { data } = await api.post(
+    `/assessments/${assessmentId}/evaluate`,
+    sessionId === undefined ? {} : { sessionId },
+  );
+  return data;
 }
 
 export interface AssessmentSubmissionsResponse {

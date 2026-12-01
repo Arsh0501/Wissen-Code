@@ -44,24 +44,17 @@ it('shows queued grading without presenting a zero score', async () => {
     </Routes>,
     { loggedInAs: candidateUser, initialEntries: ['/exam/1/result'] },
   );
-  expect(await screen.findByText('Your answers have been received')).toBeInTheDocument();
+  expect(await screen.findByText('Assessment Submitted')).toBeInTheDocument();
   expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
 });
 
-it('retries failed grading using the saved attempt', async () => {
-  const get = vi
-    .spyOn(services, 'getSubmissionResults')
-    .mockResolvedValueOnce({
-      resultsPending: true,
-      gradingFailed: true,
-      sessionId: 3,
-      evaluation: { assessment: { name: 'Retry assessment' } },
-    } as any)
-    .mockResolvedValue({
-      resultsPending: true,
-      sessionId: 3,
-      evaluation: { assessment: { name: 'Retry assessment' } },
-    } as any);
+it('keeps pending results read-only for candidates during a provider outage', async () => {
+  vi.spyOn(services, 'getSubmissionResults').mockResolvedValue({
+    resultsPending: true,
+    gradingFailed: true,
+    sessionId: 3,
+    evaluation: { assessment: { name: 'Retry assessment' } },
+  } as any);
   const finish = vi.spyOn(services, 'finishSession').mockResolvedValue({} as any);
   renderWithProviders(
     <Routes>
@@ -69,9 +62,8 @@ it('retries failed grading using the saved attempt', async () => {
     </Routes>,
     { loggedInAs: candidateUser, initialEntries: ['/exam/1/result'] },
   );
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Retry grading' }));
-  expect(finish).toHaveBeenCalledWith(3);
-  expect(await screen.findByText('Your answers have been received')).toBeInTheDocument();
-  expect(get).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText('Assessment Submitted')).toBeInTheDocument();
+  expect(screen.getByText(/grading will retry automatically/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /retry grading|evaluate/i })).not.toBeInTheDocument();
+  expect(finish).not.toHaveBeenCalled();
 });

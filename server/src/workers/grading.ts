@@ -3,7 +3,7 @@ import { Worker, DelayedError } from 'bullmq';
 import prisma from '../database/prisma';
 import { redisConnection } from '../ai/queue';
 import { finalizeSession } from '../routes/attempts';
-import { closeGradingQueue } from '../platform/jobs/grading-jobs';
+import { closeGradingQueue, recoverPendingGrading } from '../platform/jobs/grading-jobs';
 const connection = redisConnection(true);
 const heartbeat = redisConnection();
 const worker = new Worker(
@@ -28,6 +28,20 @@ const worker = new Worker(
   },
 );
 worker.on('failed', (_job, error) => console.error('Assessment grading failed:', error.message));
+let recovering = false;
+async function recover() {
+  if (recovering) return;
+  recovering = true;
+  try {
+    await recoverPendingGrading();
+  } catch (error) {
+    console.error('Grading recovery:', (error as Error).message);
+  } finally {
+    recovering = false;
+  }
+}
+const recoveryTimer = setInterval(() => void recover(), 30000);
+void recover();
 const timer = setInterval(
   () =>
     void heartbeat
@@ -41,6 +55,7 @@ async function close() {
   if (closing) return;
   closing = true;
   clearInterval(timer);
+  clearInterval(recoveryTimer);
   await worker.close();
   await closeGradingQueue();
   connection.disconnect();

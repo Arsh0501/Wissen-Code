@@ -87,6 +87,19 @@ export interface QuestionExecution {
   details?: string;
   fix?: string;
 }
+export interface CaseDiagnosis {
+  revision: number;
+  index: number;
+  execution: QuestionExecution;
+  diagnosis: {
+    verdict: 'test_case' | 'solution' | 'starter_code' | 'both' | 'neither' | 'inconclusive';
+    confidence: 'low' | 'medium' | 'high';
+    explanation: string;
+    evidence: string[];
+    suggestedAction: string;
+    suggestedExpectedOutput: string | null;
+  };
+}
 export interface SkillRating {
   skill: string;
   rating: number | null;

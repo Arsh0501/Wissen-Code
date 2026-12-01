@@ -11,6 +11,7 @@ import {
 } from '../../platform/mail/communication';
 import { sendNow, sendOtpMail } from '../../platform/mail/verification-mail';
 import { OTP_PURPOSES, OTP_TTL_SECONDS, verifyOtp } from '../../platform/auth/otp';
+import { promoteSubmittedGuest } from '../../services/assessments/guest-completion';
 const router = Router();
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -28,7 +29,7 @@ router.post(
     const user = await prisma.user.findUnique({
       where: { email: email.trim().toLowerCase() },
     });
-    if (user && !user.isGuest) {
+    if (user) {
       const link = await accountLink(user.id, 'reset');
       await enqueueMail(
         user.email,
@@ -57,12 +58,27 @@ router.post(
       });
       if (!token || token.purpose !== 'reset' || token.consumedAt || token.expiresAt < new Date())
         return null;
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${token.userId} FOR UPDATE`;
       const claim = await tx.accountToken.updateMany({
         where: { id: token.id, consumedAt: null },
         data: { consumedAt: new Date() },
       });
       if (!claim.count) return null;
-      await tx.user.update({ where: { id: token.userId }, data: { password } });
+      const user = await tx.user.findUniqueOrThrow({ where: { id: token.userId } });
+      await tx.user.update({
+        where: { id: token.userId },
+        data: {
+          password,
+          ...(user.isGuest && user.role === 'candidate' ? { guestPasswordSet: true } : {}),
+        },
+      });
+      if (user.isGuest && user.role === 'candidate') {
+        const completed = await tx.assessmentSession.findFirst({
+          where: { candidateUserId: user.id, finishedAt: { not: null }, invalidatedAt: null },
+          select: { id: true },
+        });
+        if (completed) await promoteSubmittedGuest(tx, completed.id);
+      }
       await tx.userSession.deleteMany({ where: { userId: token.userId } });
       await tx.accountToken.updateMany({
         where: { userId: token.userId, purpose: 'reset', consumedAt: null },

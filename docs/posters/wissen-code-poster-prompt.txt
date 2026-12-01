@@ -1,0 +1,17 @@
+Use case: ads-marketing / infographic-diagram.
+Create one polished portrait exhibition poster for an existing software project, Wissen Code. This is a final presentation poster, not a photograph of a poster. Full bleed flat artwork, large readable text, restrained academic product-showcase feel.
+Visual theme matches the app: warm cream #faf7f1, deep charcoal navy text, violet #8055df and pale lavender panels, small teal success accents. Elegant bold modern sans-serif typography. Crisp icons, generous margins, aligned two-column grid, excellent text contrast. No mascots, no stock photographs, no made-up metrics, no QR codes, no credentials, no exaggerated claims about AI or cheating detection. Do not include actual candidate names.
+Layout:
+Top header with wordmark "wissen code"; headline "Assess skills. Connect talent." and subtitle "AI-assisted assessments and live technical interviews".
+Two equally prominent illustrated module panels under headline. Left panel icon/code editor illustration and exact heading "ASSESSMENTS"; exact paragraph "Create coding and MCQ tests, invite candidates, and review results."; feature text "Bulk email invitations", "Sample & hidden test cases", "Timed tests & tab-switch warnings", "Results & CSV export". Include small stylized assessment UI illustration showing question, code editor and test results without fabricated statistics.
+Right panel video/editor illustration and exact heading "LIVE INTERVIEWS"; exact paragraph "Collaborate in real time, capture evidence, and give structured feedback."; feature text "Video, chat & whiteboard", "Shared code editor", "Transcripts & AI follow-ups", "Feedback & PDF reports". Include a small stylized interview UI illustration with two video tiles and shared editor, no realistic portraits.
+Middle horizontal workflow section with exact heading "FROM QUESTIONS TO DECISIONS". Two short diagram rows with arrows:
+"Generate → Verify → Approve → Publish → Invite → Evaluate"
+"Schedule → Interview → Follow up → Give feedback → Export report"
+Bottom architecture section exact heading "HOW IT WORKS". Draw clean labelled boxes and correct arrows:
+"React frontend" connects bidirectionally to "Node.js API".
+"Node.js API" connects to "PostgreSQL", "Redis & workers", "Judge0", and "Python transcription".
+A separate line between browser participant icons labelled "WebRTC video • Socket.IO collaboration".
+Footer exact heading "TECHNOLOGY STACK" followed by tidy chips "React + TypeScript", "Tailwind CSS", "Node.js + Express", "Prisma + PostgreSQL", "Redis + BullMQ", "Monaco Editor", "WebRTC + Socket.IO", "faster-whisper", "Judge0", "Nodemailer".
+Very small final footer: "Admin • Interviewer • Candidate".
+Use only the supplied concise copy. Prefer fewer, readable design elements over tiny text. Ensure all copy is spelled correctly, headings clear, diagrams readable, and the whole poster feels cohesive.

@@ -4,6 +4,8 @@ import { ExecutionLimiter } from '../platform/jobs/execution-limit';
 import { verifyAccessToken } from '../middleware/auth';
 import axios from 'axios';
 import 'dotenv/config';
+// These regression cases deliberately exercise the synchronous compatibility path.
+process.env.ASYNC_GRADING = '0';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';

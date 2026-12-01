@@ -7,6 +7,62 @@ import { draftContentSchema } from './workflow-schemas';
 import { canonicalJSON } from './studio-generation';
 import { verifyStarterDrivers } from './coding-question-contract';
 import type { QuestionExecution } from './question-validation-feedback';
+import { diagnoseQuestionExecution } from './question-validation-feedback';
+
+// A single-case check is diagnostic only: it cannot establish full-draft verification.
+export async function verifySingleReferenceCase(
+  id: number,
+  raw: unknown,
+  dependencies: { execute?: typeof executeCode; mockMode?: () => boolean } = {},
+) {
+  const input = z
+    .object({
+      revision: z.number().int().positive(),
+      index: z.number().int().min(0).max(29),
+      testCase: z
+        .object({
+          input: z.string().max(100000),
+          expectedOutput: z.string().max(100000),
+        })
+        .strict(),
+    })
+    .strict()
+    .parse(raw);
+  if ((dependencies.mockMode ?? isMockMode)())
+    throw new WorkflowError('Single-case verification requires live code execution.', 503);
+  const draft = await prisma.aIQuestionDraft.findUnique({ where: { id } });
+  if (!draft) throw new WorkflowError('Draft not found', 404);
+  if (draft.revision !== input.revision || ['approved', 'rejected'].includes(draft.status))
+    throw new WorkflowError('Draft changed or is no longer in review. Reload it.', 409);
+  const content = draftContentSchema.parse(draft.content);
+  if (content.questionType === 'mcq' || !('wizardVersion' in content) || !content.referenceSolution)
+    throw new WorkflowError('Save a coding solution before checking a test case.', 409);
+  const solution = content.referenceSolution;
+  const execution = await diagnoseQuestionExecution(
+    dependencies.execute ?? executeCode,
+    {
+      sourceCode: solution.code,
+      languageId: solution.languageId,
+      stdin: input.testCase.input,
+      expectedOutput: input.testCase.expectedOutput,
+      cpuTimeLimit: 5,
+      memoryLimit: 256000,
+    },
+    'reference',
+    input.index,
+  );
+  const current = await prisma.aIQuestionDraft.findUnique({
+    where: { id },
+    select: { revision: true, status: true },
+  });
+  if (
+    !current ||
+    current.revision !== input.revision ||
+    ['approved', 'rejected'].includes(current.status)
+  )
+    throw new WorkflowError('Draft changed while the case ran. Reload and check again.', 409);
+  return { revision: input.revision, execution };
+}
 
 export class ReferenceVerificationFailure extends WorkflowError {
   constructor(

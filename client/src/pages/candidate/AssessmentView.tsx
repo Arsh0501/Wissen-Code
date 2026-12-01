@@ -20,6 +20,7 @@ import {
   apiError,
 } from '../../services/api';
 import { useTabSwitchDetection } from '../../hooks/useTabSwitchDetection';
+import { TAB_SWITCH_REPORTING_ENABLED } from '../../config/assessment';
 import { TabSwitchWarning, TabSwitchStatus } from '../../components/exam/TabSwitchWarning';
 import type { Assessment, QuestionState, AssessmentQuestion, TestCaseVerdict } from '../../types';
 import {
@@ -42,7 +43,6 @@ import {
   BookOpen,
   Zap,
   FileText,
-  Shield,
   Target,
   Award,
   Lock,
@@ -220,13 +220,20 @@ function VerdictCard({ verdict, index }: { verdict: TestCaseVerdict; index: numb
 export default function AssessmentView() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
-  const { candidateName } = useAuth();
+  const { candidateName, user, refreshUser } = useAuth();
   const { theme } = useTheme();
 
   // Phase: 'pre-test' | 'in-progress' | 'review' | 'submitted'
   const [phase, setPhase] = useState<
     'loading' | 'pre-test' | 'in-progress' | 'review' | 'submitted' | 'submission-error'
   >('loading');
+
+  useEffect(() => {
+    if (phase === 'submitted' && user?.guest)
+      void refreshUser().catch((error) =>
+        console.error('Could not refresh candidate profile:', error),
+      );
+  }, [phase, user?.guest, refreshUser]);
 
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [assessmentQuestions, setAssessmentQuestions] = useState<AssessmentQuestion[]>([]);
@@ -242,11 +249,16 @@ export default function AssessmentView() {
   const [questionWidth, setQuestionWidth] = useState(42);
   const [editorHeight, setEditorHeight] = useState(60);
   const [showOverview, setShowOverview] = useState(false);
+  const [overviewFilter, setOverviewFilter] = useState<
+    'all' | 'answered' | 'flagged' | 'unanswered'
+  >('all');
   const [loadError, setLoadError] = useState('');
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [unavailableKind, setUnavailableKind] = useState<'unavailable' | 'expired'>('unavailable');
+  const confirmingRef = useRef(false);
+  const [confirming, setConfirming] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [saveError, setSaveError] = useState('');
   const [submissionNotice, setSubmissionNotice] = useState('');
@@ -345,7 +357,7 @@ export default function AssessmentView() {
   // Tab-switch detection — runs for the whole live session (answering + review), stops once submitting.
   // Switches before the limit show a warning; reaching the limit auto-submits the test.
   useTabSwitchDetection(
-    (phase === 'in-progress' || phase === 'review') && !submitting,
+    TAB_SWITCH_REPORTING_ENABLED && (phase === 'in-progress' || phase === 'review') && !submitting,
     ({ leftAt, durationMs }) => {
       const sid = sessionIdRef.current;
       const event = { leftAt: leftAt.toISOString(), durationMs };
@@ -400,9 +412,10 @@ export default function AssessmentView() {
     prevQuestionIndexRef.current = currentQuestionIndex;
   }, [currentQuestionIndex]);
 
-  async function doAutoSave() {
+  async function doAutoSave(): Promise<boolean> {
     const sid = sessionIdRef.current;
-    if (!sid || hasSubmittedRef.current || isSubmittingRef.current) return;
+    if (!sid || hasSubmittedRef.current || isSubmittingRef.current) return false;
+    let saved = false;
     const save = saveQueueRef.current
       .catch(() => {})
       .then(async () => {
@@ -420,13 +433,16 @@ export default function AssessmentView() {
         }));
         await saveAllDrafts(sid, drafts);
         setSaveState('saved');
+        saved = true;
       });
     saveQueueRef.current = save;
     try {
       await save;
+      return saved;
     } catch (error) {
       setSaveState('failed');
       setSaveError(apiError(error, 'Your latest changes have not been saved.'));
+      return false;
     }
   }
 
@@ -620,6 +636,19 @@ export default function AssessmentView() {
   const answered = Array.from(questionStates.values()).filter((s) => s.isAnswered).length;
   const flagged = Array.from(questionStates.values()).filter((s) => s.isFlagged).length;
   const unanswered = questionStates.size - answered;
+  const overviewQuestions = assessmentQuestions
+    .map((aq, index) => ({ aq, index }))
+    .filter(({ aq }) => {
+      const state = questionStates.get(aq.question.id);
+      return (
+        overviewFilter === 'all' ||
+        (overviewFilter === 'answered'
+          ? !!state?.isAnswered
+          : overviewFilter === 'flagged'
+            ? !!state?.isFlagged
+            : !state?.isAnswered)
+      );
+    });
   const totalMarks = assessmentQuestions.reduce((acc, aq) => acc + (aq.marks ?? 0), 0);
 
   const formatTime = (seconds: number) => {
@@ -727,15 +756,43 @@ export default function AssessmentView() {
     setRunning(false);
   }
 
-  function handleConfirm() {
-    if (!currentQuestion) return;
-    updateState(currentQuestion.id, { isAnswered: true });
-
-    const nextUnanswered = assessmentQuestions.findIndex(
-      (aq, idx) => idx > currentQuestionIndex && !questionStates.get(aq.question.id)?.isAnswered,
-    );
-    if (nextUnanswered !== -1) {
-      setCurrentQuestionIndex(nextUnanswered);
+  async function handleConfirm() {
+    if (
+      !currentQuestion ||
+      confirmingRef.current ||
+      isSubmittingRef.current ||
+      hasSubmittedRef.current
+    )
+      return;
+    confirmingRef.current = true;
+    setConfirming(true);
+    const states = new Map(questionStatesRef.current);
+    const state = states.get(currentQuestion.id);
+    if (!state) {
+      confirmingRef.current = false;
+      setConfirming(false);
+      return;
+    }
+    states.set(currentQuestion.id, { ...state, isAnswered: true });
+    questionStatesRef.current = states;
+    setQuestionStates(states);
+    try {
+      const saved = await doAutoSave();
+      if (!saved || hasSubmittedRef.current || isSubmittingRef.current) return;
+      const nextUnanswered = assessmentQuestions
+        .map((_, offset) => (currentQuestionIndex + offset + 1) % assessmentQuestions.length)
+        .find(
+          (index) =>
+            !questionStatesRef.current.get(assessmentQuestions[index].question.id)?.isAnswered,
+        );
+      if (nextUnanswered === undefined) {
+        handleSubmitTest();
+      } else {
+        setCurrentQuestionIndex(nextUnanswered);
+      }
+    } finally {
+      confirmingRef.current = false;
+      setConfirming(false);
     }
   }
 
@@ -1092,11 +1149,15 @@ export default function AssessmentView() {
               <ul className="space-y-1.5 text-sm text-surface-300 pl-5 list-disc">
                 <li>The timer starts once you click "Start Assessment" and cannot be paused.</li>
                 <li className="text-amber-700">
-                  Stay on this tab. Leaving it (switching tabs, minimising, or opening another app)
-                  is recorded. You get{' '}
-                  <span className="font-semibold">{tabSwitchLimit - 1} warnings</span>. Leaving{' '}
-                  {tabSwitchLimit} times submits your test automatically. Pasting code into the
-                  editor is also recorded.
+                  {TAB_SWITCH_REPORTING_ENABLED && (
+                    <>
+                      Stay on this tab. Leaving it (switching tabs, minimising, or opening another
+                      app) is recorded. You get{' '}
+                      <span className="font-semibold">{tabSwitchLimit - 1} warnings</span>. Leaving{' '}
+                      {tabSwitchLimit} times submits your test automatically.{' '}
+                    </>
+                  )}
+                  Pasting code into the editor is also recorded.
                 </li>
                 <li className="text-amber-700">
                   Final grading runs against hidden test cases, not just the samples shown.
@@ -1140,14 +1201,18 @@ export default function AssessmentView() {
           <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-amber-600/5 rounded-full blur-3xl" />
         </div>
 
-        <div className="relative w-full max-w-lg animate-fade-in">
+        <div
+          className="relative w-full max-w-lg animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assessment-submit-title"
+        >
           <div className="card">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 rounded-lg bg-amber-500/15 flex items-center justify-center">
-                <Shield className="w-5 h-5 text-amber-600" />
-              </div>
+            <div className="mb-6">
               <div>
-                <h2 className="text-lg font-bold text-white">Review & Submit</h2>
+                <h2 id="assessment-submit-title" className="text-lg font-bold text-surface-100">
+                  Review & Submit
+                </h2>
                 <p className="text-sm text-surface-400">{assessment.name}</p>
               </div>
             </div>
@@ -1211,8 +1276,8 @@ export default function AssessmentView() {
             </div>
 
             {/* Warning */}
-            <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 mb-6">
-              <p className="text-sm text-amber-700 flex items-start gap-2">
+            <div className="assessment-submit-notice border rounded-lg p-3 mb-6">
+              <p className="text-sm font-medium flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                 Are you sure you want to submit? You cannot make changes after submission.
               </p>
@@ -1230,7 +1295,7 @@ export default function AssessmentView() {
               <button
                 onClick={handleConfirmSubmit}
                 disabled={submitting}
-                className="btn-primary flex-1"
+                className="btn-danger flex-1"
               >
                 {submitting ? (
                   <>
@@ -1295,7 +1360,8 @@ export default function AssessmentView() {
             )}
             <p className="text-surface-500 text-sm mb-8">
               Thank you, <span className="text-surface-300 font-medium">{candidateName}</span>. Your
-              responses are being evaluated.
+              answers are safely saved. Results will be processed in the background. You can close
+              this page.
             </p>
 
             {submissionNotice && <p className="text-sm text-amber-700 mb-4">{submissionNotice}</p>}
@@ -1346,7 +1412,9 @@ export default function AssessmentView() {
 
         <div className="exam-actions flex items-center gap-3 min-w-[280px] justify-end">
           <ThemeToggle />
-          <TabSwitchStatus count={tabSwitchCount} limit={tabSwitchLimit} />
+          {TAB_SWITCH_REPORTING_ENABLED && (
+            <TabSwitchStatus count={tabSwitchCount} limit={tabSwitchLimit} />
+          )}
           <div
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg ${
               isTimeLow
@@ -1372,25 +1440,18 @@ export default function AssessmentView() {
           </button>
         </div>
       </header>
-      <div
-        className="px-5 py-2 border-b border-surface-800 text-xs flex items-center gap-3"
-        role={saveState === 'failed' ? 'alert' : 'status'}
-      >
-        <span>
-          {saveState === 'saving'
-            ? 'Saving changes…'
-            : saveState === 'saved'
-              ? 'Changes saved'
-              : saveState === 'failed'
-                ? saveError
-                : 'Changes save automatically'}
-        </span>
-        {saveState === 'failed' && (
-          <button className="btn-outline text-xs" onClick={doAutoSave}>
+      {saveState === 'failed' && (
+        <div
+          className="px-5 py-2 border-b border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 text-xs flex items-center gap-3"
+          role="alert"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{saveError}</span>
+          <button className="btn-outline text-xs" onClick={() => void doAutoSave()}>
             Retry save
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Time remaining */}
       <div
@@ -1424,8 +1485,7 @@ export default function AssessmentView() {
 
       {/* NAVIGATION BAR */}
       <nav className="exam-nav flex-none h-12 bg-surface-900/60 border-b border-surface-800 flex items-center px-4 gap-4 z-20">
-        <div className="flex items-center gap-2 text-sm min-w-[160px]">
-          <span className="text-surface-500">Section 1 of 1</span>
+        <div className="flex items-center text-sm">
           <span className="text-surface-300 font-medium">Coding</span>
         </div>
 
@@ -1446,9 +1506,11 @@ export default function AssessmentView() {
               const isFlagged = state?.isFlagged;
 
               let pillClass = 'question-pill-default';
-              if (isActive) pillClass = 'question-pill-active';
+              if (isFlagged) pillClass = 'question-pill-flagged';
               else if (isAnswered) pillClass = 'question-pill-answered';
-              else if (isFlagged) pillClass = 'question-pill-flagged';
+              else if (isActive) pillClass = 'question-pill-active';
+              if (isActive && (isAnswered || isFlagged))
+                pillClass += ' ring-2 ring-primary-400 ring-offset-2 ring-offset-surface-900';
 
               return (
                 <button
@@ -1459,13 +1521,6 @@ export default function AssessmentView() {
                   className={pillClass}
                 >
                   {idx + 1}
-                  {(isAnswered || isFlagged) && (
-                    <span
-                      className={`absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
-                        isAnswered ? 'bg-emerald-400' : 'bg-amber-400'
-                      }`}
-                    />
-                  )}
                 </button>
               );
             })}
@@ -1502,7 +1557,12 @@ export default function AssessmentView() {
               <span className="font-semibold text-surface-200">{unanswered}</span>
             </span>
           </div>
-          <button onClick={() => setShowOverview(!showOverview)} className="btn-ghost p-1.5">
+          <button
+            onClick={() => setShowOverview(!showOverview)}
+            className="btn-ghost p-1.5"
+            aria-label={showOverview ? 'Close question overview' : 'Open question overview'}
+            aria-expanded={showOverview}
+          >
             {showOverview ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
         </div>
@@ -1532,10 +1592,6 @@ export default function AssessmentView() {
                   <span className="text-xs text-surface-400">{currentAQ.marks} marks</span>
                 </div>
               </div>
-              <button className="flex items-center gap-1.5 text-xs text-amber-600 hover:text-amber-700 transition-colors">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Report a problem
-              </button>
             </div>
 
             <div className="prose prose-invert prose-sm max-w-none mb-6">
@@ -1620,19 +1676,31 @@ export default function AssessmentView() {
         {currentQuestion &&
         currentState &&
         ['mcq', 'written', 'project'].includes(currentQuestion.questionType ?? '') ? (
-          <section className="exam-editor flex-1 min-w-0 overflow-auto">
-            <AnswerInput
-              key={currentQuestion.id}
-              question={currentQuestion}
-              value={currentState.code}
-              onChange={(code) =>
-                updateState(currentQuestion.id, {
-                  code,
-                  isAnswered:
-                    currentQuestion.questionType === 'mcq' ? code !== '[]' : !!code.trim(),
-                })
-              }
-            />
+          <section className="exam-editor flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-auto">
+              <AnswerInput
+                key={currentQuestion.id}
+                question={currentQuestion}
+                value={currentState.code}
+                onChange={(code) =>
+                  updateState(currentQuestion.id, {
+                    code,
+                    isAnswered:
+                      currentQuestion.questionType === 'mcq' ? code !== '[]' : !!code.trim(),
+                  })
+                }
+              />
+            </div>
+            <div className="shrink-0 px-5 py-4 flex justify-end">
+              <button
+                onClick={handleConfirm}
+                disabled={confirming || submitting}
+                className="btn-success"
+              >
+                <Check className="w-4 h-4" />
+                {confirming ? 'Saving...' : 'Save'}
+              </button>
+            </div>
           </section>
         ) : (
           <>
@@ -1771,9 +1839,13 @@ export default function AssessmentView() {
                           ? 'Run with Custom Input'
                           : 'Run code'}
                     </button>
-                    <button onClick={handleConfirm} className="btn-success">
+                    <button
+                      onClick={handleConfirm}
+                      disabled={confirming || submitting}
+                      className="btn-success"
+                    >
                       <Check className="w-4 h-4" />
-                      Confirm
+                      {confirming ? 'Saving...' : 'Save'}
                     </button>
                   </div>
                 </div>
@@ -1783,26 +1855,30 @@ export default function AssessmentView() {
         )}
         {/* QUESTION OVERVIEW PANEL */}
         {showOverview && (
-          <div className="absolute right-0 top-0 bottom-0 w-72 bg-surface-900 border-l border-surface-800 z-10 overflow-y-auto animate-slide-in">
+          <aside
+            aria-label="Question overview"
+            className="absolute right-0 top-0 bottom-0 w-72 bg-surface-900 border-l border-surface-800 z-10 overflow-y-auto animate-slide-in"
+          >
             <div className="p-4">
               <h3 className="text-sm font-semibold text-white mb-4">Question Overview</h3>
               <div className="grid grid-cols-5 gap-2">
-                {assessmentQuestions.map((aq, idx) => {
+                {overviewQuestions.map(({ aq, index: idx }) => {
                   const state = questionStates.get(aq.question.id);
                   const isActive = idx === currentQuestionIndex;
                   const isAnswered = state?.isAnswered;
                   const isFlagged = state?.isFlagged;
 
                   let bg = 'bg-surface-800 text-surface-400';
-                  if (isActive) bg = 'bg-primary-600 text-on-accent';
-                  else if (isAnswered)
-                    bg = 'bg-emerald-600/30 text-emerald-600 ring-1 ring-emerald-500/40';
-                  else if (isFlagged)
-                    bg = 'bg-amber-600/30 text-amber-600 ring-1 ring-amber-500/40';
+                  if (isFlagged) bg = 'bg-amber-400/20 text-amber-600 ring-1 ring-amber-400/60';
+                  else if (isAnswered) bg = 'bg-emerald-600 text-on-accent';
+                  else if (isActive) bg = 'bg-primary-600 text-on-accent';
+                  if (isActive && (isAnswered || isFlagged))
+                    bg += ' ring-2 ring-primary-400 ring-offset-2 ring-offset-surface-900';
 
                   return (
                     <button
                       key={aq.id}
+                      aria-label={`Open question ${idx + 1}`}
                       onClick={() => {
                         setCurrentQuestionIndex(idx);
                         setShowOverview(false);
@@ -1815,22 +1891,54 @@ export default function AssessmentView() {
                 })}
               </div>
 
-              <div className="mt-6 space-y-2 text-sm">
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded bg-emerald-600/30 ring-1 ring-emerald-500/40" />
-                  <span className="text-surface-400">Answered ({answered})</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded bg-amber-600/30 ring-1 ring-amber-500/40" />
-                  <span className="text-surface-400">Flagged ({flagged})</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded bg-surface-800" />
-                  <span className="text-surface-400">Unanswered ({unanswered})</span>
-                </div>
+              {overviewQuestions.length === 0 && (
+                <p role="status" className="py-4 text-sm text-surface-400">
+                  No {overviewFilter === 'all' ? '' : `${overviewFilter} `}questions.
+                </p>
+              )}
+              <div className="mt-5 space-y-1 text-sm" role="group" aria-label="Filter questions">
+                {(
+                  [
+                    {
+                      value: 'all',
+                      label: 'All questions',
+                      count: assessmentQuestions.length,
+                      swatch: 'bg-primary-500/30',
+                    },
+                    {
+                      value: 'answered',
+                      label: 'Answered',
+                      count: answered,
+                      swatch: 'bg-emerald-600',
+                    },
+                    {
+                      value: 'flagged',
+                      label: 'Flagged',
+                      count: flagged,
+                      swatch: 'bg-amber-400/20 ring-1 ring-amber-400/60',
+                    },
+                    {
+                      value: 'unanswered',
+                      label: 'Unanswered',
+                      count: unanswered,
+                      swatch: 'bg-surface-800',
+                    },
+                  ] as const
+                ).map(({ value, label, count, swatch }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={overviewFilter === value}
+                    onClick={() => setOverviewFilter(value)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors ${overviewFilter === value ? 'bg-primary-500/10 text-primary-600 ring-1 ring-primary-500/25' : 'text-surface-400 hover:bg-surface-800 hover:text-surface-200'}`}
+                  >
+                    <span aria-hidden="true" className={`w-3 h-3 rounded shrink-0 ${swatch}`} />
+                    {label} ({count})
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
+          </aside>
         )}
       </div>
 

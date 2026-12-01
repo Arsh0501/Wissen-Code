@@ -8,10 +8,32 @@ import { adminOnly } from '../middleware/adminOnly';
 import { summarizeCandidates, aggregate } from '../services/assessments/stats';
 import { availabilityError } from './attempts';
 import { candidateRestrictionError } from '../services/assessments/assessment-policy';
+import { requestAssessmentEvaluation } from '../services/assessments/manual-evaluation';
+import { z } from 'zod';
 
 const router = Router();
 
 const STATUSES = ['draft', 'published', 'archived'];
+
+router.post('/:id/evaluate', adminOnly, async (req, res, next) => {
+  try {
+    if ((req.user?.accessRole ?? req.user?.role) !== 'admin')
+      return res
+        .status(403)
+        .json({ error: 'Only administrators can request assessment evaluation.' });
+    const assessmentId = z.coerce.number().int().positive().parse(req.params.id);
+    const input = z
+      .object({ sessionId: z.number().int().positive().optional() })
+      .strict()
+      .parse(req.body ?? {});
+    const summary = await requestAssessmentEvaluation(assessmentId, input.sessionId);
+    res.status(summary.queued ? 202 : 200).json(summary);
+  } catch (error) {
+    if (error instanceof WorkflowError)
+      return res.status(error.status).json({ error: error.message });
+    next(error);
+  }
+});
 
 const questionSummaryInclude = {
   questions: {
@@ -841,6 +863,7 @@ router.get('/:id/candidates', adminOnly, async (req: Request, res: Response) => 
               : null,
           session: s
             ? {
+                gradingStatus: s.gradingStatus,
                 startedAt: s.startedAt.toISOString(),
                 finishedAt: s.finishedAt?.toISOString() || null,
               }

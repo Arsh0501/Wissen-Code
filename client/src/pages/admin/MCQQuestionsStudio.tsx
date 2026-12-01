@@ -245,10 +245,6 @@ export default function MCQQuestionsStudio() {
                     ? 'Approving MCQs…'
                     : `Approve selected MCQs (${batchSelection.length})`}
                 </button>
-                <p className="text-xs text-surface-400">
-                  Batch approval uses saved drafts and skips AI review. Correct answer keys and
-                  duplicate checks still apply.
-                </p>
               </div>
             )}
             {batchNotice && (

@@ -17,9 +17,11 @@ import {
   ReferenceVerificationFailure,
   referenceIsVerified,
   verifyReferenceOutputs,
+  verifySingleReferenceCase,
 } from '../services/questions/reference-verification';
 import { executeCode, isMockMode } from '../services/execution/judge0';
 import { diagnoseQuestionExecution } from '../services/questions/question-validation-feedback';
+import { diagnoseCodingCase } from '../services/questions/case-diagnosis';
 
 export function createAIWorkflowRouter(
   dependencies: {
@@ -39,6 +41,12 @@ export function createAIWorkflowRouter(
       void handler(req, res).catch(next);
     };
   const id = (req: Request) => z.coerce.number().int().positive().parse(req.params.id);
+  router.post(
+    '/coding/:id/diagnose-case',
+    wrap(async (req, res) => {
+      res.json(await diagnoseCodingCase(id(req), req.body, { ai, execute, mockMode }));
+    }),
+  );
   const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const serialize = (draft: any) => ({
     ...draft,
@@ -154,6 +162,12 @@ export function createAIWorkflowRouter(
       if (!removed.count && (await prisma.aIQuestionDraft.findUnique({ where: { id: id(req) } })))
         throw new WorkflowError('Only unchanged, unapproved drafts can be deleted', 409);
       res.json({ success: true });
+    }),
+  );
+  router.post(
+    '/drafts/:id/verify-case',
+    wrap(async (req, res) => {
+      res.json(await verifySingleReferenceCase(id(req), req.body, { execute, mockMode }));
     }),
   );
   router.post(
