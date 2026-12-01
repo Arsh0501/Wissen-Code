@@ -14,9 +14,15 @@ import {
   getQuestions,
   createAssessment,
   updateAssessment,
+  importAssessmentQuestionFiles,
   apiError,
 } from '../../services/api';
-import type { AssessmentInput, AssessmentStatus, Question } from '../../types';
+import type {
+  AssessmentInput,
+  AssessmentStatus,
+  Question,
+  UploadedAssessmentQuestion,
+} from '../../types';
 import {
   FileText,
   ListChecks,
@@ -167,6 +173,12 @@ export default function AssessmentForm() {
   const [serverError, setServerError] = useState('');
   // Validation errors are shown only after a save attempt, for the status being saved
   const [attempted, setAttempted] = useState<AssessmentStatus | null>(null);
+  const [sourceTab, setSourceTab] = useState<'bank' | 'upload'>('bank');
+  const [uploadedPool, setUploadedPool] = useState<UploadedAssessmentQuestion[]>([]);
+  const [importingFiles, setImportingFiles] = useState(false);
+  const [importError, setImportError] = useState('');
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [importSummary, setImportSummary] = useState('');
   const [candidateCount, setCandidateCount] = useState(0);
   const [originalStatus, setOriginalStatus] = useState<AssessmentStatus>('draft');
 
@@ -257,11 +269,92 @@ export default function AssessmentForm() {
       (!bankQuestionType || (q.questionType || 'coding') === bankQuestionType) &&
       (!tag || parseJsonArray(q.tags).includes(tag)),
   );
+  const uploadedById = new Map(uploadedPool.map((u) => [u.tempId, u]));
+  const toDisplayQuestion = (u: UploadedAssessmentQuestion): Question => ({
+    id: u.tempId,
+    title: u.title,
+    statement: u.statement,
+    questionType: u.questionType,
+    difficulty: u.difficulty,
+    tags: JSON.stringify(u.tags),
+    timeLimit: u.timeLimit,
+    memoryLimit: u.memoryLimit,
+    createdAt: '',
+    updatedAt: '',
+    _count: { testCases: u.testCases.length, starterCodes: u.starterCodes.length },
+  });
   const totalMarks = form.questions.reduce((a, q) => a + (q.marks || 0), 0);
   const selectedQuestions = form.questions.map((q) => ({
     ...q,
-    question: byId.get(q.questionId),
+    question:
+      byId.get(q.questionId) ??
+      (uploadedById.has(q.questionId)
+        ? toDisplayQuestion(uploadedById.get(q.questionId)!)
+        : undefined),
   }));
+
+  function withUploadedQuestions(payload: AssessmentInput): AssessmentInput {
+    const selectedTempIds = new Set(
+      payload.questions.map((q) => q.questionId).filter((id) => id < 0),
+    );
+    if (selectedTempIds.size === 0) return payload;
+    return {
+      ...payload,
+      uploadedQuestions: uploadedPool.filter((u) => selectedTempIds.has(u.tempId)),
+    };
+  }
+
+  async function handleQuestionFileUpload(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setImportingFiles(true);
+    setImportError('');
+    setImportWarnings([]);
+    setImportSummary('');
+    try {
+      const files = Array.from(fileList);
+      const res = await importAssessmentQuestionFiles(files);
+      const minExisting = uploadedPool.reduce((min, q) => Math.min(min, q.tempId), 0);
+      const nextItems: UploadedAssessmentQuestion[] = res.questions.map((q, idx) => ({
+        ...q,
+        tempId: minExisting - idx - 1,
+      }));
+      setUploadedPool((prev) => [...prev, ...nextItems]);
+      setImportWarnings(res.warnings);
+      setImportSummary(
+        `Extracted ${nextItems.length} question${nextItems.length === 1 ? '' : 's'} from ${res.fileCount} file${res.fileCount === 1 ? '' : 's'}.`,
+      );
+      if (nextItems.length === 0 && res.warnings.length === 0) {
+        setImportError('No questions could be extracted from the uploaded file(s).');
+      }
+    } catch (err) {
+      setImportError(apiError(err, 'Failed to parse uploaded file(s)'));
+    } finally {
+      setImportingFiles(false);
+    }
+  }
+
+  function addAllUploaded() {
+    const toAdd = uploadedPool.filter((u) => !selectedIds.has(u.tempId));
+    if (toAdd.length === 0) return;
+    set('questions', [
+      ...form.questions,
+      ...toAdd.map((u) => ({
+        questionId: u.tempId,
+        marks: DEFAULT_MARKS[u.difficulty] ?? 10,
+      })),
+    ]);
+  }
+
+  function clearUploadedPool() {
+    setUploadedPool([]);
+    setImportWarnings([]);
+    setImportError('');
+    setImportSummary('');
+    set(
+      'questions',
+      form.questions.filter((q) => q.questionId > 0),
+    );
+  }
 
   async function saveReviewDraft() {
     const errors = validate(form, false);
@@ -274,10 +367,17 @@ export default function AssessmentForm() {
     setSaving(true);
     setServerError('');
     try {
+      const payload = withUploadedQuestions({ ...form, status: 'draft' });
       const result = generatedId
-        ? await updateAssessment(generatedId, { ...form, status: 'draft' })
-        : await createAssessment({ ...form, status: 'draft' });
+        ? await updateAssessment(generatedId, payload)
+        : await createAssessment(payload);
       setGeneratedId(result.id);
+      if (result.questions?.length) {
+        set(
+          'questions',
+          result.questions.map((q) => ({ questionId: q.questionId, marks: q.marks })),
+        );
+      }
       setStep('publish');
     } catch (error) {
       setServerError(apiError(error));
@@ -323,7 +423,7 @@ export default function AssessmentForm() {
   }
 
   async function save(status: AssessmentStatus) {
-    const payload = { ...form, status };
+    const payload = withUploadedQuestions({ ...form, status });
     const errors = validate(payload, status === 'published');
     const firstBadStep = STEPS.find((s) => errors[s.key]?.length);
     setAttempted(status);
@@ -507,18 +607,50 @@ export default function AssessmentForm() {
       {/* Step 2: Questions */}
       {step === 'questions' && (
         <div className="grid lg:grid-cols-2 gap-6 animate-fade-in">
-          {/* Question bank */}
+          {/* Question source: Bank or File Upload */}
           <div className="card p-0 overflow-hidden flex flex-col">
-            <div className="p-4 border-b border-surface-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-white">Question bank</h2>
-                <Link
-                  to="/admin/questions/new"
-                  className="text-xs text-primary-600 hover:text-primary-700"
-                >
-                  + New question
-                </Link>
-              </div>
+            <div className="flex border-b border-surface-800 bg-surface-900/40">
+              <button
+                type="button"
+                onClick={() => setSourceTab('bank')}
+                className={`flex-1 px-4 py-3 text-xs font-semibold border-b-2 transition-colors ${
+                  sourceTab === 'bank'
+                    ? 'border-primary-500 text-white bg-surface-900/60'
+                    : 'border-transparent text-surface-400 hover:text-surface-200'
+                }`}
+              >
+                Question bank
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceTab('upload')}
+                className={`flex-1 px-4 py-3 text-xs font-semibold border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                  sourceTab === 'upload'
+                    ? 'border-primary-500 text-white bg-surface-900/60'
+                    : 'border-transparent text-surface-400 hover:text-surface-200'
+                }`}
+              >
+                Upload from file
+                {uploadedPool.length > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-primary-600/20 text-primary-300">
+                    {uploadedPool.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {sourceTab === 'bank' ? (
+              <>
+                <div className="p-4 border-b border-surface-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-white">Question bank</h2>
+                    <Link
+                      to="/admin/questions/new"
+                      className="text-xs text-primary-600 hover:text-primary-700"
+                    >
+                      + New question
+                    </Link>
+                  </div>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
                 <input
@@ -598,7 +730,131 @@ export default function AssessmentForm() {
                   {bank.length === 0 ? 'The question bank is empty.' : 'No matching questions.'}
                 </li>
               )}
-            </ul>
+                </ul>
+              </>
+            ) : (
+              <div className="flex flex-col flex-1">
+                <div className="p-4 border-b border-surface-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-white">Upload question files</h2>
+                    {uploadedPool.length > 0 && (
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={addAllUploaded}
+                          className="text-xs text-primary-400 hover:text-primary-300"
+                        >
+                          + Add all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={clearUploadedPool}
+                          className="text-xs text-surface-400 hover:text-surface-200"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-surface-400">
+                    Upload <span className="text-surface-200">.csv</span>,{' '}
+                    <span className="text-surface-200">.pdf</span>,{' '}
+                    <span className="text-surface-200">.md</span>,{' '}
+                    <span className="text-surface-200">.txt</span>, or{' '}
+                    <span className="text-surface-200">.zip</span> (containing multiple PDFs,
+                    Markdown, TXT, or CSV files). Extracted questions are scoped to this assessment
+                    only and are not added to the Question Bank.
+                  </p>
+                  <label className="flex flex-col items-center justify-center border border-dashed border-surface-700 hover:border-primary-500 rounded-lg p-5 cursor-pointer transition-colors bg-surface-900/30">
+                    <input
+                      type="file"
+                      multiple
+                      accept=".csv,.pdf,.md,.markdown,.txt,.zip"
+                      disabled={importingFiles}
+                      onChange={(e) => {
+                        void handleQuestionFileUpload(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                    <span className="text-sm font-medium text-surface-200">
+                      {importingFiles ? 'Parsing uploaded files…' : 'Choose file(s) or drop here'}
+                    </span>
+                    <span className="text-xs text-surface-500 mt-1">
+                      Supports single files, multiple files, or .zip archives
+                    </span>
+                  </label>
+                  {importError && (
+                    <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded px-3 py-2">
+                      {importError}
+                    </p>
+                  )}
+                  {importSummary && (
+                    <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-3 py-2">
+                      {importSummary}
+                    </p>
+                  )}
+                  {importWarnings.length > 0 && (
+                    <ul className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2 space-y-1">
+                      {importWarnings.map((w, i) => (
+                        <li key={i}>• {w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {uploadedPool.length === 0 ? (
+                  <p className="text-sm text-surface-500 text-center py-12 px-6">
+                    Upload a CSV, PDF, Markdown, TXT, or ZIP file to extract questions into this
+                    list.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-surface-800/60 overflow-y-auto max-h-[460px]">
+                    {uploadedPool.map((uq) => {
+                      const alreadySelected = selectedIds.has(uq.tempId);
+                      return (
+                        <li
+                          key={uq.tempId}
+                          className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-surface-900/40"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm text-surface-100 truncate">{uq.title}</p>
+                            <div className="flex items-center gap-2 mt-1 flex-wrap">
+                              <span className={`badge-${uq.difficulty}`}>{uq.difficulty}</span>
+                              {uq.tags.slice(0, 3).map((t) => (
+                                <span key={t} className="text-xs text-surface-500">
+                                  #{t}
+                                </span>
+                              ))}
+                              <span className="text-[11px] text-surface-600">
+                                · {uq.testCases.length} tests
+                              </span>
+                              {uq.sourceFile && (
+                                <span className="text-[11px] text-surface-500 truncate max-w-[160px]">
+                                  · {uq.sourceFile}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={alreadySelected}
+                            onClick={() => addQuestion(toDisplayQuestion(uq))}
+                            className="btn-outline text-xs px-2.5 py-1 shrink-0"
+                          >
+                            {alreadySelected ? 'Added' : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" /> Add
+                              </>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Selected */}

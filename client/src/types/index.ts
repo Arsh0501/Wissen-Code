@@ -133,6 +133,20 @@ export interface AssessmentQuestion {
   question: Question;
 }
 
+export interface UploadedAssessmentQuestion {
+  tempId: number;
+  title: string;
+  statement: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  questionType: 'coding';
+  tags: string[];
+  timeLimit: number;
+  memoryLimit: number;
+  starterCodes: { languageId: number; languageName: string; code: string }[];
+  testCases: { input: string; expectedOutput: string; isSample: boolean }[];
+  sourceFile?: string;
+}
+
 // Payload for creating/updating an assessment
 export interface AssessmentInput {
   questionCount?: number;
@@ -156,6 +170,7 @@ export interface AssessmentInput {
   allowedLanguages: number[];
   showResults: boolean;
   questions: { questionId: number; marks: number }[];
+  uploadedQuestions?: UploadedAssessmentQuestion[];
 }
 
 export interface DashboardData {

@@ -18,17 +18,17 @@ router.use(async (req, res, next) => {
     const question = id
       ? await prisma.question.findUnique({
           where: { id: Number(id) },
-          select: { ownerInterviewId: true },
+          select: { ownerInterviewId: true, ownerAssessmentId: true },
         })
       : testCaseId
         ? (
             await prisma.testCase.findUnique({
               where: { id: Number(testCaseId) },
-              select: { question: { select: { ownerInterviewId: true } } },
+              select: { question: { select: { ownerInterviewId: true, ownerAssessmentId: true } } },
             })
           )?.question
         : undefined;
-    if (question?.ownerInterviewId != null)
+    if (question?.ownerInterviewId != null || question?.ownerAssessmentId != null)
       return res.status(404).json({ error: 'Question not found in the shared bank' });
     next();
   } catch (error) {
@@ -84,6 +84,7 @@ router.get('/', adminOrInterviewer, async (req: Request, res: Response) => {
     const questions = await prisma.question.findMany({
       where: {
         ownerInterviewId: null,
+        ownerAssessmentId: null,
         ...(difficulty ? { difficulty } : {}),
         ...(search ? { title: { contains: search } } : {}),
         // Tags are a JSON string array, so match the quoted tag
@@ -107,7 +108,7 @@ router.get('/', adminOrInterviewer, async (req: Request, res: Response) => {
 router.get('/:id', adminOrInterviewer, async (req: Request, res: Response) => {
   try {
     const question = await prisma.question.findUnique({
-      where: { id: parseInt(req.params.id), ownerInterviewId: null },
+      where: { id: parseInt(req.params.id), ownerInterviewId: null, ownerAssessmentId: null },
       include: {
         starterCodes: true,
         // Hidden test cases are only visible to admins
