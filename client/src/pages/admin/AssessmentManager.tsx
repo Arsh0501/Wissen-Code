@@ -1,8 +1,11 @@
+import AssessmentActionsDialog from '../../components/assessments/AssessmentActionsDialog';
+import DateSortControl from '../../components/ui/DateSortControl';
+import { sortByCreatedAt, type DateSortOrder } from '../../services/listSort';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import AdminLayout from '../../components/AdminLayout';
-import ShareLinksModal from '../../components/ShareLinksModal';
-import BulkAssessmentInvites from '../../components/BulkAssessmentInvites';
+import AdminLayout from '../../components/layout/AdminLayout';
+import ShareLinksModal from '../../components/assessments/ShareLinksModal';
+import BulkAssessmentInvites from '../../components/assessments/BulkAssessmentInvites';
 import {
   AvailabilityBadge,
   Spinner,
@@ -22,22 +25,14 @@ import {
 import type { Assessment, Availability, AssessmentStatus } from '../../types';
 import {
   Plus,
-  Trash2,
   Clock,
-  Users,
   Search,
-  Copy,
-  Edit,
-  Rocket,
   EyeOff,
-  Archive,
   CheckSquare,
   Target,
   Calendar,
   Shuffle,
   Code2,
-  MoreHorizontal,
-  Link2,
 } from 'lucide-react';
 
 const FILTERS: { key: 'all' | Availability; label: string }[] = [
@@ -65,7 +60,9 @@ export default function AssessmentManager() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<'all' | Availability>('all');
   const [search, setSearch] = useState('');
-  const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
+  const [actionId, setActionId] = useState<number | null>(null);
+  const selectedAssessment = assessments.find((assessment) => assessment.id === actionId);
   const [busyId, setBusyId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -84,11 +81,11 @@ export default function AssessmentManager() {
   }
 
   async function run(id: number, action: () => Promise<unknown>) {
-    setMenuFor(null);
     setBusyId(id);
     setError('');
     try {
       await action();
+      setActionId(null);
       await loadData();
     } catch (err) {
       setError(apiError(err));
@@ -117,16 +114,19 @@ export default function AssessmentManager() {
         : assessments.filter((a) => a.availability === f.key).length,
     ]),
   );
-  const visible = assessments.filter(
-    (a) =>
-      (filter === 'all' || a.availability === filter) &&
-      a.name.toLowerCase().includes(search.toLowerCase()),
+  const visible = sortByCreatedAt(
+    assessments.filter(
+      (a) =>
+        (filter === 'all' || a.availability === filter) &&
+        a.name.toLowerCase().includes(search.toLowerCase()),
+    ),
+    sortOrder,
   );
 
   return (
     <AdminLayout
       title="Assessments"
-      subtitle="Create, configure and publish coding assessments"
+      eyebrow={null}
       actions={
         <>
           <Link to="/admin/assessments/new" className="btn-primary text-sm">
@@ -148,26 +148,30 @@ export default function AssessmentManager() {
               key={f.key}
               onClick={() => setFilter(f.key)}
               className={`px-3 py-1.5 rounded-md text-sm whitespace-nowrap transition-colors ${
-                filter === f.key
-                  ? 'bg-surface-700 text-white'
-                  : 'text-surface-400 hover:text-white'
+                filter === f.key ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-white'
               }`}
             >
               {f.label}{' '}
-              <span className="text-surface-500 text-xs tabular-nums">
-                {counts[f.key]}
-              </span>
+              <span className="text-surface-500 text-xs tabular-nums">{counts[f.key]}</span>
             </button>
           ))}
         </div>
-        <div className="relative w-full sm:w-64">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
-          <input
-            className="input pl-9 py-1.5 text-sm"
-            placeholder="Search assessments..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+        <div className="ml-auto flex w-full sm:w-auto">
+          <DateSortControl
+            compact
+            label="Sort assessments"
+            value={sortOrder}
+            onChange={setSortOrder}
           />
+          <div className="relative min-w-0 flex-1 sm:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
+            <input
+              className="input rounded-l-none pl-9 py-1.5 text-sm"
+              placeholder="Search assessments..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
@@ -185,47 +189,48 @@ export default function AssessmentManager() {
           }
         />
       ) : visible.length === 0 ? (
-        <p className="text-center text-surface-500 py-16">
-          No assessments match this filter.
-        </p>
+        <p className="text-center text-surface-500 py-16">No assessments match this filter.</p>
       ) : (
         <div className="grid gap-4">
           {visible.map((a) => {
             const langs = parseJsonArray<number>(a.allowedLanguages);
-            const totalMarks = a.questions.reduce(
-              (acc, q) => acc + (q.marks ?? 0),
-              0,
-            );
+            const totalMarks = a.questions.reduce((acc, q) => acc + (q.marks ?? 0), 0);
             return (
               <div
                 key={a.id}
-                className={`card p-5 ${busyId === a.id ? 'opacity-60 pointer-events-none' : ''}`}
+                role="button"
+                tabIndex={busyId === a.id ? -1 : 0}
+                aria-label={`Open actions for ${a.name}`}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setError('');
+                  setActionId(a.id);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setError('');
+                    setActionId(a.id);
+                  }
+                }}
+                className={`card p-5 cursor-pointer transition-colors hover:border-primary-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${busyId === a.id ? 'opacity-60 pointer-events-none' : ''}`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <Link
-                        to={`/admin/assessments/${a.id}/edit`}
-                        className="text-lg font-semibold text-white hover:text-primary-700"
-                      >
-                        {a.name}
-                      </Link>
+                      <h2 className="text-lg font-semibold text-white">{a.name}</h2>
                       <AvailabilityBadge value={a.availability} />
                     </div>
                     {a.description && (
-                      <p className="text-sm text-surface-400 mt-1 line-clamp-2">
-                        {a.description}
-                      </p>
+                      <p className="text-sm text-surface-400 mt-1 line-clamp-2">{a.description}</p>
                     )}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-surface-400">
                       <span className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5" /> {a.timeLimitMinutes}{' '}
-                        min
+                        <Clock className="w-3.5 h-3.5" /> {a.timeLimitMinutes} min
                       </span>
                       <span className="flex items-center gap-1">
-                        <Target className="w-3.5 h-3.5" />{' '}
-                        {a._count?.questions ?? 0} questions · {totalMarks}{' '}
-                        marks · pass {a.passingScore}%
+                        <Target className="w-3.5 h-3.5" /> {a._count?.questions ?? 0} questions ·{' '}
+                        {totalMarks} marks · pass {a.passingScore}%
                       </span>
                       {(a.startAt || a.endAt) && (
                         <span className="flex items-center gap-1">
@@ -283,116 +288,41 @@ export default function AssessmentManager() {
                     </div>
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 mt-4 pt-4 border-t border-surface-800">
-                  <div className="flex items-center gap-2">
-                    <Link
-                      to={`/admin/submissions/${a.id}`}
-                      className="btn-outline text-sm"
-                    >
-                      <Users className="w-4 h-4" /> Results
-                      {!!a.stats?.inProgress && (
-                        <span className="text-xs text-sky-600">
-                          +{a.stats.inProgress} live
-                        </span>
-                      )}
-                    </Link>
-                    <button
-                      onClick={() => setShareFor(a)}
-                      className="btn-outline text-sm"
-                      title="Create a link anyone can use to take this test"
-                    >
-                      <Link2 className="w-4 h-4" /> Share link
-                    </button>
-                    <button className="btn-outline text-sm" disabled={a.status !== 'published'} onClick={() => setBulkFor(a)}>Bulk invite candidates</button>
-                    <button
-                      onClick={() =>
-                        navigate(`/admin/assessments/${a.id}/edit`)
-                      }
-                      className="btn-outline text-sm"
-                    >
-                      <Edit className="w-4 h-4" /> Edit
-                    </button>
-                    {a.status === 'draft' && (
-                      <button
-                        onClick={() => setStatus(a, 'published')}
-                        className="btn-primary text-sm"
-                        disabled={!a._count?.questions}
-                        title={
-                          a._count?.questions
-                            ? 'Make visible to candidates'
-                            : 'Add questions first'
-                        }
-                      >
-                        <Rocket className="w-4 h-4" /> Publish
-                      </button>
-                    )}
-                    <div className="relative">
-                      <button
-                        onClick={() =>
-                          setMenuFor(menuFor === a.id ? null : a.id)
-                        }
-                        className="btn-ghost p-2"
-                        aria-label="More actions"
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
-                      {menuFor === a.id && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-40"
-                            onClick={() => setMenuFor(null)}
-                          />
-                          <div className="absolute right-0 mt-1 w-48 rounded-lg bg-surface-800 border border-surface-700 shadow-xl z-50 py-1 text-sm">
-                            <button
-                              onClick={() =>
-                                run(a.id, () => duplicateAssessment(a.id))
-                              }
-                              className="w-full flex items-center gap-2 px-3 py-2 text-surface-200 hover:bg-surface-700"
-                            >
-                              <Copy className="w-4 h-4" /> Duplicate
-                            </button>
-                            {a.status === 'published' && (
-                              <button
-                                onClick={() => setStatus(a, 'draft')}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-surface-200 hover:bg-surface-700"
-                              >
-                                <EyeOff className="w-4 h-4" /> Unpublish
-                              </button>
-                            )}
-                            {a.status !== 'archived' ? (
-                              <button
-                                onClick={() => setStatus(a, 'archived')}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-surface-200 hover:bg-surface-700"
-                              >
-                                <Archive className="w-4 h-4" /> Archive
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => setStatus(a, 'draft')}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-surface-200 hover:bg-surface-700"
-                              >
-                                <Archive className="w-4 h-4" /> Restore as draft
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleDelete(a)}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-red-600 hover:bg-red-500/10"
-                            >
-                              <Trash2 className="w-4 h-4" /> Delete
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
               </div>
             );
           })}
         </div>
       )}
-      {bulkFor && <BulkAssessmentInvites key={bulkFor.id} assessment={bulkFor} onClose={() => setBulkFor(null)} />}
+      {selectedAssessment && (
+        <AssessmentActionsDialog
+          assessment={selectedAssessment}
+          busy={busyId === selectedAssessment.id}
+          error={error}
+          onClose={() => setActionId(null)}
+          onResults={() => navigate(`/admin/submissions/${selectedAssessment.id}`)}
+          onShare={() => {
+            setShareFor(selectedAssessment);
+            setActionId(null);
+          }}
+          onBulkInvite={() => {
+            setBulkFor(selectedAssessment);
+            setActionId(null);
+          }}
+          onEdit={() => navigate(`/admin/assessments/${selectedAssessment.id}/edit`)}
+          onStatus={(status) => setStatus(selectedAssessment, status)}
+          onDuplicate={() =>
+            run(selectedAssessment.id, () => duplicateAssessment(selectedAssessment.id))
+          }
+          onDelete={() => handleDelete(selectedAssessment)}
+        />
+      )}
+      {bulkFor && (
+        <BulkAssessmentInvites
+          key={bulkFor.id}
+          assessment={bulkFor}
+          onClose={() => setBulkFor(null)}
+        />
+      )}
       {shareFor && (
         <ShareLinksModal
           assessment={{

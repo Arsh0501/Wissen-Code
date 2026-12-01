@@ -5,7 +5,15 @@ export interface Question {
   title: string;
   statement: string;
   questionType?: 'coding' | 'debugging' | 'mcq' | 'sql' | 'written' | 'project';
-  settings?: { options?: { id: string; text: string }[]; correctOptionIds?: string[]; multiple?: boolean; explanation?: string; rubric?: string; sqlSchema?: string; files?: { path: string; content: string }[] };
+  settings?: {
+    options?: { id: string; text: string }[];
+    correctOptionIds?: string[];
+    multiple?: boolean;
+    explanation?: string;
+    rubric?: string;
+    sqlSchema?: string;
+    files?: { path: string; content: string }[];
+  };
   difficulty: 'easy' | 'medium' | 'hard';
   tags: string; // JSON string
   timeLimit: number;
@@ -125,6 +133,20 @@ export interface AssessmentQuestion {
   question: Question;
 }
 
+export interface UploadedAssessmentQuestion {
+  tempId: number;
+  title: string;
+  statement: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  questionType: 'coding';
+  tags: string[];
+  timeLimit: number;
+  memoryLimit: number;
+  starterCodes: { languageId: number; languageName: string; code: string }[];
+  testCases: { input: string; expectedOutput: string; isSample: boolean }[];
+  sourceFile?: string;
+}
+
 // Payload for creating/updating an assessment
 export interface AssessmentInput {
   questionCount?: number;
@@ -148,6 +170,7 @@ export interface AssessmentInput {
   allowedLanguages: number[];
   showResults: boolean;
   questions: { questionId: number; marks: number }[];
+  uploadedQuestions?: UploadedAssessmentQuestion[];
 }
 
 export interface DashboardData {

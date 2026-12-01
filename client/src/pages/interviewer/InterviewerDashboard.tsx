@@ -1,3 +1,5 @@
+import DateSortControl from '../../components/ui/DateSortControl';
+import { sortByCreatedAt, type DateSortOrder } from '../../services/listSort';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -14,6 +16,7 @@ import {
   ExternalLink,
   Award,
   Video,
+  Search,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiData, workflowKeys } from '../../services/workflows';
@@ -24,6 +27,7 @@ import QuestionPreparation from '../../components/interview/QuestionPreparation'
 import InterviewFeedbackReportDownload from '../../components/interview/InterviewFeedbackReportDownload';
 
 export interface AssignedInterview {
+  createdAt?: string;
   id: number;
   title: string;
   description?: string;
@@ -69,14 +73,14 @@ export default function InterviewerDashboard() {
   const client = useQueryClient();
 
   // Selected tab: all | live | upcoming | completed
-  const [tab, setTab] = useState<'all' | 'live' | 'upcoming' | 'completed'>('all');
+  const [tab, setTab] = useState<'all' | 'live' | 'upcoming' | 'completed'>('live');
   const [search, setSearch] = useState('');
+  const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
 
   // Modals state
   const [selectedInterview, setSelectedInterview] = useState<AssignedInterview | null>(null);
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [showQuestionsModal, setShowQuestionsModal] = useState(false);
-
 
   // Fetch interviews assigned to this interviewer
   const interviewsQuery = useQuery({
@@ -99,7 +103,8 @@ export default function InterviewerDashboard() {
 
   // Assigned interviewers can extend an interview while it is in progress.
   const extendMutation = useMutation({
-    mutationFn: (id: number) => apiData(`/interviews/${id}/extend`, 'post', { extensionMinutes: 15 }),
+    mutationFn: (id: number) =>
+      apiData(`/interviews/${id}/extend`, 'post', { extensionMinutes: 15 }),
     onSuccess: async (_result, id) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['interviewer-interviews', user?.id] }),
@@ -131,7 +136,7 @@ export default function InterviewerDashboard() {
     if (now >= latestStart) {
       return {
         canStart: false,
-                        reason: 'Ended — the interviewer did not start within the scheduled duration.',
+        reason: 'Ended — the interviewer did not start within the scheduled duration.',
         isExpired: true,
       };
     }
@@ -140,45 +145,39 @@ export default function InterviewerDashboard() {
 
   // Filter interviews
   const liveInterviews = interviews.filter((i) => i.status === 'in_progress');
-  const upcomingInterviews = interviews.filter((i) => i.status === 'scheduled');
-  const completedInterviews = interviews.filter((i) => i.status === 'completed');
 
-  const visibleInterviews = interviews
-    .filter((i) => {
-      if (tab === 'live') return i.status === 'in_progress';
-      if (tab === 'upcoming') return i.status === 'scheduled';
-      if (tab === 'completed') return i.status === 'completed';
-      return true;
-    })
-    .filter((i) =>
-      `${i.title} ${i.candidateName} ${i.candidateEmail}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-    );
+  const visibleInterviews = sortByCreatedAt(
+    interviews
+      .filter((i) => {
+        if (tab === 'live') return i.status === 'in_progress';
+        if (tab === 'upcoming') return i.status === 'scheduled';
+        if (tab === 'completed') return i.status === 'completed';
+        return true;
+      })
+      .filter((i) =>
+        `${i.title} ${i.candidateName} ${i.candidateEmail}`
+          .toLowerCase()
+          .includes(search.toLowerCase()),
+      ),
+    sortOrder,
+  );
 
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="card bg-gradient-to-r from-primary-950/60 via-surface-900 to-surface-900 border-primary-500/30 p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="badge bg-primary-500/20 text-primary-400 border border-primary-500/30 text-xs px-2.5 py-1">
-                Interviewer Workspace
-              </span>
-              <span className="badge bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs px-2.5 py-1">
-                Role: Interviewer
-              </span>
-            </div>
-            <h1 className="text-2xl font-bold text-white">
-              Welcome back, {user?.name || 'Interviewer'}
+      <div className="card px-6 py-5 md:px-7">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-2xl md:text-3xl font-semibold text-surface-100 tracking-tight leading-tight break-words">
+              Welcome back,{' '}
+              <span className="font-bold text-primary-600">{user?.name || 'Interviewer'}</span>
             </h1>
-            <p className="text-surface-400 text-sm mt-1">
-              Manage your technical interviews, select available questions, and review live candidate evaluations.
-            </p>
           </div>
           <div className="flex items-center gap-3">
-            <Link to="/admin/interviews" className="btn-outline text-sm flex items-center gap-2">
+            <Link
+              to="/admin/interviews"
+              className="btn-outline text-sm font-medium flex items-center gap-2 text-surface-200 hover:text-primary-600"
+            >
               <FileText className="w-4 h-4" />
               All Assigned Interviews
             </Link>
@@ -213,87 +212,48 @@ export default function InterviewerDashboard() {
         </div>
       )}
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <button
-          onClick={() => setTab('all')}
-          className={`card p-4 text-left transition-all ${
-            tab === 'all' ? 'ring-2 ring-primary-500 bg-surface-800/80' : 'hover:bg-surface-850'
-          }`}
-        >
-          <div className="flex items-center justify-between text-surface-400 mb-2">
-            <span className="text-xs uppercase tracking-wider font-medium">All Interviews</span>
-            <FileText className="w-4 h-4" />
-          </div>
-          <span className="text-3xl font-bold text-white">{interviews.length}</span>
-        </button>
-
-        <button
-          onClick={() => setTab('live')}
-          className={`card p-4 text-left transition-all ${
-            tab === 'live' ? 'ring-2 ring-emerald-500 bg-emerald-950/30' : 'hover:bg-surface-850'
-          }`}
-        >
-          <div className="flex items-center justify-between text-emerald-400 mb-2">
-            <span className="text-xs uppercase tracking-wider font-medium flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              Live Now
-            </span>
-            <Video className="w-4 h-4 text-emerald-400" />
-          </div>
-          <span className="text-3xl font-bold text-emerald-400">{liveInterviews.length}</span>
-        </button>
-
-        <button
-          onClick={() => setTab('upcoming')}
-          className={`card p-4 text-left transition-all ${
-            tab === 'upcoming' ? 'ring-2 ring-blue-500 bg-blue-950/30' : 'hover:bg-surface-850'
-          }`}
-        >
-          <div className="flex items-center justify-between text-blue-400 mb-2">
-            <span className="text-xs uppercase tracking-wider font-medium">Upcoming</span>
-            <Calendar className="w-4 h-4 text-blue-400" />
-          </div>
-          <span className="text-3xl font-bold text-blue-400">{upcomingInterviews.length}</span>
-        </button>
-
-        <button
-          onClick={() => setTab('completed')}
-          className={`card p-4 text-left transition-all ${
-            tab === 'completed' ? 'ring-2 ring-purple-500 bg-purple-950/30' : 'hover:bg-surface-850'
-          }`}
-        >
-          <div className="flex items-center justify-between text-purple-400 mb-2">
-            <span className="text-xs uppercase tracking-wider font-medium">Completed</span>
-            <CheckCircle2 className="w-4 h-4 text-purple-400" />
-          </div>
-          <span className="text-3xl font-bold text-purple-400">{completedInterviews.length}</span>
-        </button>
-      </div>
-
       {/* Search and Filters */}
-      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <input
-          type="search"
-          placeholder="Filter by candidate or title…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="input w-full sm:max-w-md"
-        />
-        <div className="flex gap-2 self-start sm:self-auto">
-          {(['all', 'live', 'upcoming', 'completed'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
-                tab === t
-                  ? 'bg-primary-500 text-white'
-                  : 'bg-surface-800 text-surface-400 hover:text-white'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <div className="relative w-full sm:max-w-md">
+          <Search
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            aria-label="Search assigned interviews"
+            placeholder="Filter by candidate or title…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="input w-full pl-9"
+          />
+        </div>
+        <div className="ml-auto flex items-stretch gap-2">
+          <select
+            aria-label="Filter assigned interviews"
+            className="input w-auto min-w-[150px]"
+            value={tab}
+            onChange={(event) => setTab(event.target.value as typeof tab)}
+          >
+            {(['all', 'live', 'upcoming', 'completed'] as const).map((t) => (
+              <option key={t} value={t}>
+                {t === 'all'
+                  ? 'All'
+                  : t === 'live'
+                    ? 'Live'
+                    : t === 'upcoming'
+                      ? 'Upcoming'
+                      : 'Completed'}
+              </option>
+            ))}
+          </select>
+          <DateSortControl
+            compact
+            attached={false}
+            label="Sort assigned interviews"
+            value={sortOrder}
+            onChange={setSortOrder}
+          />
         </div>
       </div>
 
@@ -355,9 +315,16 @@ export default function InterviewerDashboard() {
                 <div className="flex min-w-0 flex-col gap-4">
                   {/* Left Column: Info */}
                   <div className="min-w-0 space-y-2">
-                    {interview.status === 'expired' && <p className="text-sm text-surface-400">The scheduled duration passed without the interviewer starting this interview.</p>}
+                    {interview.status === 'expired' && (
+                      <p className="text-sm text-surface-400">
+                        The scheduled duration passed without the interviewer starting this
+                        interview.
+                      </p>
+                    )}
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="min-w-0 break-words [overflow-wrap:anywhere] text-lg font-semibold text-white">{interview.title}</h2>
+                      <h2 className="min-w-0 break-words [overflow-wrap:anywhere] text-lg font-semibold text-white">
+                        {interview.title}
+                      </h2>
                       {isLive && (
                         <span className="badge bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs px-2 py-0.5 flex items-center gap-1 font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -374,7 +341,11 @@ export default function InterviewerDashboard() {
                           Completed
                         </span>
                       )}
-                      {interview.status === 'expired' && <span className="badge bg-surface-800 text-surface-400">Ended — not started</span>}
+                      {interview.status === 'expired' && (
+                        <span className="badge bg-surface-800 text-surface-400">
+                          Ended — not started
+                        </span>
+                      )}
                       {interview.extendedMinutes > 0 && (
                         <span className="badge bg-amber-500/20 text-amber-400 border border-amber-500/30 text-xs px-2 py-0.5">
                           +{interview.extendedMinutes}m Extended
@@ -385,7 +356,10 @@ export default function InterviewerDashboard() {
                     <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-surface-400">
                       <span className="flex min-w-0 max-w-full items-start gap-1.5 text-surface-300">
                         <User className="w-3.5 h-3.5 shrink-0 text-primary-400" />
-                        <span className="min-w-0 break-words [overflow-wrap:anywhere]"><strong className="text-white">{interview.candidateName}</strong> ({interview.candidateEmail})</span>
+                        <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                          <strong className="text-white">{interview.candidateName}</strong> (
+                          {interview.candidateEmail})
+                        </span>
                       </span>
                       <span className="flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5" />
@@ -453,8 +427,20 @@ export default function InterviewerDashboard() {
                   </div>
 
                   {/* Right Column: Actions */}
-                  <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto border-t border-surface-800 pt-4 pb-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>a]:shrink-0 [&>a]:whitespace-nowrap" role="region" aria-label="Interview actions" tabIndex={0}>
-                    {isCompleted && <InterviewFeedbackReportDownload interviewId={interview.id} submitted={!!interview.finalFeedback} completed compact />}
+                  <div
+                    className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto border-t border-surface-800 pt-4 pb-2 [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>a]:shrink-0 [&>a]:whitespace-nowrap"
+                    role="region"
+                    aria-label="Interview actions"
+                    tabIndex={0}
+                  >
+                    {isCompleted && (
+                      <InterviewFeedbackReportDownload
+                        interviewId={interview.id}
+                        submitted={!!interview.finalFeedback}
+                        completed
+                        compact
+                      />
+                    )}
                     {/* View Resume Button */}
                     {(interview.candidateResume || interview.candidateResumeUrl) && (
                       <button
@@ -472,17 +458,20 @@ export default function InterviewerDashboard() {
                     {/* AI Resume Questions Generator */}
                     <button
                       disabled={!isScheduled && !isLive}
-                      title={!isScheduled && !isLive ? 'Question preparation is disabled after the interview ends.' : 'Prepare interview questions'}
+                      title={
+                        !isScheduled && !isLive
+                          ? 'Question preparation is disabled after the interview ends.'
+                          : 'Prepare interview questions'
+                      }
                       onClick={() => {
                         setSelectedInterview(interview);
                         setShowQuestionsModal(true);
                       }}
-                      className="btn-outline text-xs px-3 py-2 flex items-center gap-1.5 border-purple-500/30 text-purple-300 hover:bg-purple-950/30"
+                      className="btn-outline text-sm font-semibold px-3 py-2 flex items-center gap-1.5 border-primary-500/50 text-primary-700 bg-primary-500/10 hover:bg-primary-500/20 disabled:opacity-50"
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                      <Sparkles className="w-4 h-4" />
                       Select questions
                     </button>
-
 
                     {/* Scheduled: Start Interview */}
                     {isScheduled && (
@@ -502,9 +491,15 @@ export default function InterviewerDashboard() {
                     )}
 
                     {/* Live Room Link */}
-                    {isLive && <button className="btn-outline text-xs text-amber-400" disabled={extendMutation.isPending} onClick={() => extendMutation.mutate(interview.id)}>
-                      {extendMutation.isPending ? 'Extending…' : '+15m Extend duration'}
-                    </button>}
+                    {isLive && (
+                      <button
+                        className="btn-outline text-xs text-amber-400"
+                        disabled={extendMutation.isPending}
+                        onClick={() => extendMutation.mutate(interview.id)}
+                      >
+                        {extendMutation.isPending ? 'Extending…' : '+15m Extend duration'}
+                      </button>
+                    )}
                     {isLive && (
                       <Link
                         to={`/admin/interviews/${interview.id}?tab=live`}
@@ -515,13 +510,19 @@ export default function InterviewerDashboard() {
                       </Link>
                     )}
 
-                    {(isLive || isCompleted) && <Link
-                      to={`/admin/interviews/${interview.id}?tab=feedback`}
-                      className="btn-outline text-xs px-3 py-2 flex items-center gap-1.5"
-                    >
-                      <Award className="w-3.5 h-3.5 text-amber-400" />
-                      {isCompleted ? interview.finalFeedback ? 'Edit Feedback' : 'Submit Feedback' : 'Feedback'}
-                    </Link>}
+                    {(isLive || isCompleted) && (
+                      <Link
+                        to={`/admin/interviews/${interview.id}?tab=feedback`}
+                        className="btn-outline text-xs px-3 py-2 flex items-center gap-1.5"
+                      >
+                        <Award className="w-3.5 h-3.5 text-amber-400" />
+                        {isCompleted
+                          ? interview.finalFeedback
+                            ? 'Edit Feedback'
+                            : 'Submit Feedback'
+                          : 'Feedback'}
+                      </Link>
+                    )}
 
                     {/* Open Full Workspace */}
                     <Link
@@ -540,18 +541,20 @@ export default function InterviewerDashboard() {
         </div>
       )}
 
-      {showQuestionsModal && selectedInterview && <QuestionPreparation
-        key={selectedInterview.id}
-        interviewId={selectedInterview.id}
-        onClose={() => setShowQuestionsModal(false)}
-      />}
-      {showResumeModal && selectedInterview && <ResumeDialog
-        interview={selectedInterview}
-        onClose={() => setShowResumeModal(false)}
-        backLabel={showQuestionsModal ? 'Back to questions' : 'Back to interviews'}
-      />}
-
-
+      {showQuestionsModal && selectedInterview && (
+        <QuestionPreparation
+          key={selectedInterview.id}
+          interviewId={selectedInterview.id}
+          onClose={() => setShowQuestionsModal(false)}
+        />
+      )}
+      {showResumeModal && selectedInterview && (
+        <ResumeDialog
+          interview={selectedInterview}
+          onClose={() => setShowResumeModal(false)}
+          backLabel={showQuestionsModal ? 'Back to questions' : 'Back to interviews'}
+        />
+      )}
     </div>
   );
 }

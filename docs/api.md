@@ -6,36 +6,36 @@ Protected routes require `Authorization: Bearer <accessToken>`. Candidates have 
 
 ## Authentication and accounts
 
-| Method | Route | Purpose |
-| --- | --- | --- |
-| POST | `/auth/register` | Register a candidate |
-| POST | `/auth/login` | Return access token, refresh token and user |
-| POST | `/auth/refresh` | Exchange a refresh token for an access token |
-| POST | `/auth/logout` | Revoke the current session |
-| GET / PUT | `/auth/me` | Read or update the profile |
-| PUT | `/auth/password` | Change the password |
-| GET | `/users`, `/roles` | Administrator account directory and roles |
-| PUT | `/users/:id/role` | Change a role and revoke the user's sessions |
-| GET | `/candidates` | Search candidates |
+| Method    | Route              | Purpose                                      |
+| --------- | ------------------ | -------------------------------------------- |
+| POST      | `/auth/register`   | Register a candidate                         |
+| POST      | `/auth/login`      | Return access token, refresh token and user  |
+| POST      | `/auth/refresh`    | Exchange a refresh token for an access token |
+| POST      | `/auth/logout`     | Revoke the current session                   |
+| GET / PUT | `/auth/me`         | Read or update the profile                   |
+| PUT       | `/auth/password`   | Change the password                          |
+| GET       | `/users`, `/roles` | Administrator account directory and roles    |
+| PUT       | `/users/:id/role`  | Change a role and revoke the user's sessions |
+| GET       | `/candidates`      | Search candidates                            |
 
 ## Questions and assessments
 
-| Method | Route | Purpose |
-| --- | --- | --- |
-| GET / POST | `/questions` | List or create questions |
-| GET / PUT / DELETE | `/questions/:id` | Read, edit or delete a question |
-| GET / POST | `/assessments` | List or create assessments |
-| GET / PUT / DELETE | `/assessments/:id` | Read, edit or delete an assessment |
-| GET | `/assessments/dashboard` | Dashboard totals, assessments and activity |
-| POST | `/assessments/:id/start` | Start or resume an attempt |
-| GET | `/attempts/:id` | Read an owned attempt |
-| PUT | `/attempts/:id/answer` | Save a question's draft answer |
-| POST | `/attempts/:id/save-all-drafts` | Save all draft answers |
-| POST | `/attempts/:id/submit` | Finalize and grade saved answers |
-| GET | `/assessments/:id/candidates` | Assessment participants and statistics |
-| GET | `/candidates/:id/report?assessmentId=:id` | Candidate report |
-| GET | `/submissions/:assessmentId/:candidateName` | Candidate results |
-| POST | `/judge/run` | Run code using the configured judge |
+| Method             | Route                                       | Purpose                                    |
+| ------------------ | ------------------------------------------- | ------------------------------------------ |
+| GET / POST         | `/questions`                                | List or create questions                   |
+| GET / PUT / DELETE | `/questions/:id`                            | Read, edit or delete a question            |
+| GET / POST         | `/assessments`                              | List or create assessments                 |
+| GET / PUT / DELETE | `/assessments/:id`                          | Read, edit or delete an assessment         |
+| GET                | `/assessments/dashboard`                    | Dashboard totals, assessments and activity |
+| POST               | `/assessments/:id/start`                    | Start or resume an attempt                 |
+| GET                | `/attempts/:id`                             | Read an owned attempt                      |
+| PUT                | `/attempts/:id/answer`                      | Save a question's draft answer             |
+| POST               | `/attempts/:id/save-all-drafts`             | Save all draft answers                     |
+| POST               | `/attempts/:id/submit`                      | Finalize and grade saved answers           |
+| GET                | `/assessments/:id/candidates`               | Assessment participants and statistics     |
+| GET                | `/candidates/:id/report?assessmentId=:id`   | Candidate report                           |
+| GET                | `/submissions/:assessmentId/:candidateName` | Candidate results                          |
+| POST               | `/judge/run`                                | Run code using the configured judge        |
 
 Candidate attempts enforce ownership, question membership, permitted languages, attempt limits and time limits. A retake uses `{ "retake": true }` with the assessment start endpoint.
 
@@ -60,13 +60,17 @@ Server events: `SYNC_STATE`, `CANDIDATE_JOINED`, `INTERVIEWER_JOINED`, `INTERVIE
 
 ## AI workflows
 
-Generated questions stay in the draft queue until validation and human approval.
+Generated questions stay in the draft queue until human approval.
 
-- `GET /ai/status`, `GET /ai/drafts`, `POST /ai/generate`.
-- `POST /ai/drafts`, `PUT /ai/drafts/:id`.
-- `POST /ai/drafts/:id/validate` and `/ai/drafts/:id/approve`.
+- `GET /ai/status`, `GET /ai/drafts` list configuration and saved drafts.
+- Coding stages: `POST /ai/coding/generate-question`, `/generate-starter`, `/generate-tests`, `/generate-solution`. Each body includes a stable UUID `requestId`; subsequent stages include `draftId` and `revision`. Starters/solutions take one `languageId` per request; test cases take `sampleCount` and `hiddenCount` and return inputs plus expected outputs.
+- `PUT /ai/coding/:id` saves `{revision, stage, data}`, where stage is `question`, `starter`, `tests`, or `solution`. Contract changes reset dependent stages.
+- `POST /ai/drafts/:id/verify-reference` accepts `{revision, mode: "generated"}` for coding wizard drafts. It executes the saved solution against all generated expected answers and checks starter drivers. Missing outputs or mismatches block verification without changing the draft. Failed generated runs return `{error, revision, executions}` with indexed input, expected output, actual output, pass/fail, status and compiler/runtime details. Successful runs save `executions` in `referenceVerification`; stale runs are rejected. Successful verification records method `generated-case-execution` and binds results to the content hash and revision. The legacy independent-review payload `{revision, reviewedIndependently: true, sourceNote, trustedCases}` remains supported for existing integrations; generated-case verification never claims independent human review.
+- `POST /ai/drafts/:id/test-solution` runs reviewer code against the verified saved cases.
+- `POST /ai/coding/:id/approve` takes `{revision}` and requires execution verification. It saves only empty candidate starters and verified test outputs to the bank.
+- `POST /ai/generate`, `POST /ai/drafts`, `PUT /ai/drafts/:id`, `/validate`, and `/approve` are MCQ-only. Coding requests to the superseded endpoints return 410. `DELETE /ai/drafts/:id` rejects either unapproved question type with revision checks.
 
-Background jobs use `POST /ai/jobs` with `{ kind, interviewId?, input }`. The response is 202 with a job ID. Supported kinds are `question-generation`, `question-validation`, `interview-assistant`, `note-writer` and `evaluation`.
+Background jobs use `POST /ai/jobs` with `{kind, interviewId?, input}`. `question-generation` and `question-validation` now accept MCQs only. Interview jobs remain `interview-assistant`, `note-writer`, and `evaluation`.
 
 Read owned jobs with `GET /ai/jobs` or `/ai/jobs/:id`; retry failed jobs with `POST /ai/jobs/:id/retry`. Interview evaluation requires a completed interview.
 

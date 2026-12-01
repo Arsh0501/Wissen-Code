@@ -1,6 +1,8 @@
+import RestartAssessmentDialog from '../../components/assessments/RestartAssessmentDialog';
+import { getAssessmentRestarts, type AssessmentRestartRecord } from '../../services/api';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import AdminLayout from '../../components/AdminLayout';
+import AdminLayout from '../../components/layout/AdminLayout';
 import {
   StatCard,
   Spinner,
@@ -11,11 +13,7 @@ import {
   formatPercent,
   scoreTextClass,
 } from '../../components/ui';
-import {
-  getAssessmentSubmissions,
-  downloadAssessmentCsv,
-  apiError,
-} from '../../services/api';
+import { getAssessmentSubmissions, downloadAssessmentCsv, apiError } from '../../services/api';
 import type { AssessmentSubmissionsResponse } from '../../services/api';
 import {
   Users,
@@ -37,21 +35,19 @@ export default function SubmissionsViewer() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [result, setResult] = useState<
-    'all' | 'passed' | 'failed' | 'in-progress'
-  >('all');
+  const [result, setResult] = useState<'all' | 'passed' | 'failed' | 'in-progress'>('all');
   const [sort, setSort] = useState<SortKey>('score');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [restartTarget, setRestartTarget] = useState<{ id: number; name: string } | null>(null);
+  const [restarts, setRestarts] = useState<AssessmentRestartRecord[]>([]);
 
   async function handleExport() {
     if (!assessmentId) return;
     setExporting(true);
     setExportError('');
     try {
-      const { blob, filename } = await downloadAssessmentCsv(
-        parseInt(assessmentId),
-      );
+      const { blob, filename } = await downloadAssessmentCsv(parseInt(assessmentId));
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -76,7 +72,12 @@ export default function SubmissionsViewer() {
     try {
       setLoading(true);
       setError('');
-      setData(await getAssessmentSubmissions(parseInt(assessmentId!)));
+      const [results, history] = await Promise.all([
+        getAssessmentSubmissions(Number(assessmentId)),
+        getAssessmentRestarts(Number(assessmentId)),
+      ]);
+      setData(results);
+      setRestarts(history);
     } catch (err: any) {
       setError(
         err?.response?.status === 403
@@ -101,8 +102,7 @@ export default function SubmissionsViewer() {
     )
     .sort((a, b) => {
       if (sort === 'name') return a.name.localeCompare(b.name);
-      if (sort === 'submitted')
-        return (b.submittedAt || '').localeCompare(a.submittedAt || '');
+      if (sort === 'submitted') return (b.submittedAt || '').localeCompare(a.submittedAt || '');
       // Completed first, then by score
       if (a.status !== b.status) return a.status === 'completed' ? -1 : 1;
       return b.overallScore - a.overallScore;
@@ -111,8 +111,7 @@ export default function SubmissionsViewer() {
   const timeTaken = (c: AssessmentSubmissionsResponse['candidates'][number]) =>
     c.session?.finishedAt && c.session.startedAt
       ? Math.round(
-          (new Date(c.session.finishedAt).getTime() -
-            new Date(c.session.startedAt).getTime()) /
+          (new Date(c.session.finishedAt).getTime() - new Date(c.session.startedAt).getTime()) /
             1000,
         )
       : null;
@@ -121,18 +120,14 @@ export default function SubmissionsViewer() {
     <AdminLayout
       title={data?.assessment.name ?? 'Results'}
       subtitle={
-        data &&
-        `${data.assessment.timeLimitMinutes} min · pass at ${data.assessment.passingScore}%`
+        data && `${data.assessment.timeLimitMinutes} min · pass at ${data.assessment.passingScore}%`
       }
       actions={
         <>
           <Link to="/admin/assessments" className="btn-ghost text-sm">
             <ArrowLeft className="w-4 h-4" /> Assessments
           </Link>
-          <Link
-            to={`/admin/assessments/${assessmentId}/edit`}
-            className="btn-outline text-sm"
-          >
+          <Link to={`/admin/assessments/${assessmentId}/edit`} className="btn-outline text-sm">
             <Edit className="w-4 h-4" /> Edit assessment
           </Link>
           <button
@@ -142,8 +137,7 @@ export default function SubmissionsViewer() {
             className="btn-primary text-sm"
             title="Download every candidate's result as a spreadsheet"
           >
-            <FileSpreadsheet className="w-4 h-4" />{' '}
-            {exporting ? 'Exporting...' : 'Export CSV'}
+            <FileSpreadsheet className="w-4 h-4" /> {exporting ? 'Exporting...' : 'Export CSV'}
           </button>
         </>
       }
@@ -232,18 +226,10 @@ export default function SubmissionsViewer() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-surface-800 text-xs text-surface-500 uppercase tracking-wider">
-                    <th className="text-left font-medium px-5 py-3">
-                      Candidate
-                    </th>
-                    <th className="text-left font-medium px-3 py-3">
-                      Submitted
-                    </th>
-                    <th className="text-right font-medium px-3 py-3">
-                      Time taken
-                    </th>
-                    <th className="text-right font-medium px-3 py-3">
-                      Attempted
-                    </th>
+                    <th className="text-left font-medium px-5 py-3">Candidate</th>
+                    <th className="text-left font-medium px-3 py-3">Submitted</th>
+                    <th className="text-right font-medium px-3 py-3">Time taken</th>
+                    <th className="text-right font-medium px-3 py-3">Attempted</th>
                     <th className="text-right font-medium px-3 py-3">Marks</th>
                     <th className="text-right font-medium px-3 py-3">Score</th>
                     <th className="text-left font-medium px-3 py-3">Result</th>
@@ -252,18 +238,13 @@ export default function SubmissionsViewer() {
                 </thead>
                 <tbody className="divide-y divide-surface-800/60">
                   {candidates.map((c) => (
-                    <tr
-                      key={c.candidateUserId ?? c.name}
-                      className="hover:bg-surface-800/30"
-                    >
+                    <tr key={c.candidateUserId ?? c.name} className="hover:bg-surface-800/30">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-lg bg-primary-500/15 border border-primary-500/20 flex items-center justify-center text-xs font-bold text-primary-700">
                             {c.name.charAt(0).toUpperCase()}
                           </div>
-                          <span className="font-medium text-surface-100">
-                            {c.name}
-                          </span>
+                          <span className="font-medium text-surface-100">{c.name}</span>
                         </div>
                       </td>
                       <td className="px-3 py-3 text-surface-400">
@@ -278,24 +259,18 @@ export default function SubmissionsViewer() {
                         {c.attemptedQuestions}/{c.totalQuestions}
                       </td>
                       <td className="px-3 py-3 text-right text-surface-300 tabular-nums">
-                        {c.status === 'completed'
-                          ? `${c.marksObtained}/${c.totalMarks}`
-                          : '—'}
+                        {c.status === 'completed' ? `${c.marksObtained}/${c.totalMarks}` : '—'}
                       </td>
                       <td
                         className={`px-3 py-3 text-right font-semibold tabular-nums ${c.status === 'completed' ? scoreTextClass(c.overallScore) : 'text-surface-500'}`}
                       >
-                        {c.status === 'completed'
-                          ? `${c.overallScore.toFixed(1)}%`
-                          : '—'}
+                        {c.status === 'completed' ? `${c.overallScore.toFixed(1)}%` : '—'}
                       </td>
                       <td className="px-3 py-3">
                         {c.status === 'completed' ? (
                           <>
                             {c.isProvisional ? (
-                              <span className="badge">
-                                Grading / review pending
-                              </span>
+                              <span className="badge">Grading / review pending</span>
                             ) : (
                               <PassFailBadge passed={c.passed} />
                             )}
@@ -307,6 +282,17 @@ export default function SubmissionsViewer() {
                         )}
                       </td>
                       <td className="px-5 py-3 text-right">
+                        {c.candidateUserId && (
+                          <button
+                            type="button"
+                            className="btn-outline text-xs px-2.5 py-1 mr-2"
+                            onClick={() =>
+                              setRestartTarget({ id: c.candidateUserId!, name: c.name })
+                            }
+                          >
+                            Restart assessment
+                          </button>
+                        )}
                         {c.status === 'completed' && (
                           <Link
                             to={`/admin/reports/${encodeURIComponent(String(c.candidateUserId ?? c.name))}/${assessmentId}`}
@@ -320,10 +306,7 @@ export default function SubmissionsViewer() {
                   ))}
                   {candidates.length === 0 && (
                     <tr>
-                      <td
-                        colSpan={8}
-                        className="text-center py-8 text-surface-500"
-                      >
+                      <td colSpan={8} className="text-center py-8 text-surface-500">
                         No candidates match these filters.
                       </td>
                     </tr>
@@ -333,6 +316,66 @@ export default function SubmissionsViewer() {
             </div>
           </div>
         </div>
+      )}
+      {restarts.length > 0 && (
+        <section className="card mt-5 p-5">
+          <h2 className="mb-4 text-lg font-semibold">Restart history</h2>
+          {[
+            ...new Map(restarts.map((r) => [r.candidateUserId, r] as const).reverse()).values(),
+          ].map((r) => (
+            <div
+              key={r.candidateUserId}
+              className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-surface-700 pb-3"
+            >
+              <span className="text-sm">
+                <strong>{r.candidateName}</strong>
+                <span className="ml-2 text-surface-400">
+                  {!r.consumedAt && !r.revokedAt
+                    ? 'Replacement ready to start'
+                    : 'Replacement authorized'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn-outline text-xs"
+                onClick={() => setRestartTarget({ id: r.candidateUserId, name: r.candidateName })}
+              >
+                Restart assessment
+              </button>
+            </div>
+          ))}
+          <details>
+            <summary className="cursor-pointer text-sm text-primary-600">
+              View audit history
+            </summary>
+            <ul className="mt-3 space-y-3">
+              {restarts.map((r) => (
+                <li key={r.id} className="rounded-xl border border-surface-700 p-3 text-sm">
+                  <strong>{r.candidateName}</strong>
+                  <p className="text-surface-400">
+                    {formatDate(r.createdAt)} ï¿½ {r.adminEmail}
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap">{r.reason}</p>
+                  <p className="mt-1 text-xs text-surface-400">
+                    Invalidated attempt IDs:{' '}
+                    {r.invalidatedSessionIds.join(', ') || 'Already invalidated'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+      )}
+      {restartTarget && (
+        <RestartAssessmentDialog
+          assessmentId={Number(assessmentId)}
+          candidate={restartTarget}
+          onClose={() => setRestartTarget(null)}
+          onRestart={() => {
+            setRestartTarget(null);
+            void loadData();
+          }}
+        />
       )}
     </AdminLayout>
   );
