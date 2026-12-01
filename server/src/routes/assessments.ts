@@ -1,3 +1,4 @@
+import multer from 'multer';
 import { restartAssessment, restartAvailability } from '../services/assessments/restarts';
 import { WorkflowError } from '../services/ai/structured-ai';
 import { Router, Request, Response } from 'express';
@@ -10,8 +11,13 @@ import { availabilityError } from './attempts';
 import { candidateRestrictionError } from '../services/assessments/assessment-policy';
 import { requestAssessmentEvaluation } from '../services/assessments/manual-evaluation';
 import { z } from 'zod';
+import { parseQuestionFiles } from '../services/questions/question-file-import';
 
 const router = Router();
+const uploadQuestionFiles = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 25, fileSize: 50 * 1024 * 1024 },
+});
 
 const STATUSES = ['draft', 'published', 'archived'];
 
@@ -163,6 +169,19 @@ interface QuestionInput {
   marks?: number;
 }
 
+interface UploadedQuestionInput {
+  tempId: number;
+  title: string;
+  statement: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
+  questionType?: string;
+  tags?: string[];
+  timeLimit?: number;
+  memoryLimit?: number;
+  starterCodes?: { languageId: number; languageName: string; code: string }[];
+  testCases?: { input: string; expectedOutput: string; isSample: boolean }[];
+}
+
 // Validates and normalises the create/update body. Returns an error string on failure.
 function parseAssessmentBody(body: any, isUpdate: boolean) {
   const data: Record<string, any> = {};
@@ -275,11 +294,54 @@ function parseAssessmentBody(body: any, isUpdate: boolean) {
       }
     }
   }
+  // Accept optional inline uploaded questions (scoped privately to this assessment, never added to Question Bank)
+  let uploadedQuestions: UploadedQuestionInput[] = [];
+  if (body.uploadedQuestions !== undefined) {
+    if (!Array.isArray(body.uploadedQuestions)) {
+      errors.push('uploadedQuestions must be an array');
+    } else {
+      for (const uq of body.uploadedQuestions) {
+        if (
+          !uq ||
+          !Number.isInteger(Number(uq.tempId)) ||
+          Number(uq.tempId) >= 0 ||
+          typeof uq.title !== 'string' ||
+          !uq.title.trim() ||
+          typeof uq.statement !== 'string' ||
+          !uq.statement.trim()
+        ) {
+          errors.push('Each uploaded question must have a negative tempId, title, and statement');
+          break;
+        }
+        uploadedQuestions.push({
+          tempId: Number(uq.tempId),
+          title: uq.title.trim(),
+          statement: uq.statement.trim(),
+          difficulty: ['easy', 'medium', 'hard'].includes(uq.difficulty) ? uq.difficulty : 'medium',
+          questionType: typeof uq.questionType === 'string' && uq.questionType ? uq.questionType : 'coding',
+          tags: Array.isArray(uq.tags) ? uq.tags.map(String) : [],
+          timeLimit: Number.isFinite(Number(uq.timeLimit)) && Number(uq.timeLimit) > 0 ? Number(uq.timeLimit) : 2,
+          memoryLimit: Number.isFinite(Number(uq.memoryLimit)) && Number(uq.memoryLimit) > 0 ? Number(uq.memoryLimit) : 256000,
+          starterCodes: Array.isArray(uq.starterCodes) ? uq.starterCodes : [],
+          testCases: Array.isArray(uq.testCases) ? uq.testCases : [],
+        });
+      }
+    }
+  }
+  if (questions) {
+    const tempIds = new Set(uploadedQuestions.map((u) => u.tempId));
+    for (const q of questions) {
+      if (Number(q.questionId) < 0 && !tempIds.has(Number(q.questionId))) {
+        errors.push(`Missing uploaded question payload for tempId ${q.questionId}`);
+        break;
+      }
+    }
+  }
   if (!isUpdate && data.status === 'published' && (!questions || questions.length === 0)) {
     errors.push('Add at least one question before publishing');
   }
 
-  return { data, questions, error: errors.length ? errors.join('; ') : null };
+  return { data, questions, uploadedQuestions, error: errors.length ? errors.join('; ') : null };
 }
 
 function questionRows(questions: QuestionInput[]) {
@@ -884,65 +946,187 @@ router.get('/:id/candidates', adminOnly, async (req: Request, res: Response) => 
   }
 });
 
-async function validateQuestionSelection(config: any, questions: QuestionInput[]) {
-  const privateQuestions = await prisma.question.count({
-    where: {
-      id: { in: questions.map((q) => Number(q.questionId)) },
-      ownerInterviewId: { not: null },
-    },
-  });
+async function validateQuestionSelection(
+  config: any,
+  questions: QuestionInput[],
+  uploadedQuestions: UploadedQuestionInput[] = [],
+) {
+  const existingIds = questions.map((q) => Number(q.questionId)).filter((id) => id > 0);
+  const uploadedByTempId = new Map(uploadedQuestions.map((u) => [u.tempId, u]));
+  const privateQuestions = existingIds.length
+    ? await prisma.question.count({
+        where: {
+          id: { in: existingIds },
+          ownerInterviewId: { not: null },
+        },
+      })
+    : 0;
   if (privateQuestions) return 'Interview-private questions cannot be used in assessments';
   if (config.status !== 'published') return null;
   if (config.questionCount && config.questionCount !== questions.length)
     return 'Selected question count must match configured question count';
-  const rows = await prisma.question.findMany({
-    where: { id: { in: questions.map((q) => q.questionId) } },
-    include: { _count: { select: { testCases: true } } },
-  });
-  if (rows.length !== questions.length) return 'One or more selected questions no longer exist';
+  const rows = existingIds.length
+    ? await prisma.question.findMany({
+        where: { id: { in: existingIds } },
+        include: { _count: { select: { testCases: true } } },
+      })
+    : [];
+  if (rows.length !== existingIds.length) return 'One or more selected questions no longer exist';
+  const allQuestions = [
+    ...rows.map((q) => ({
+      difficulty: q.difficulty,
+      questionType: q.questionType,
+      tags: JSON.parse(q.tags) as string[],
+      testCaseCount: q._count.testCases,
+    })),
+    ...questions
+      .filter((q) => Number(q.questionId) < 0)
+      .map((q) => {
+        const uq = uploadedByTempId.get(Number(q.questionId))!;
+        return {
+          difficulty: uq.difficulty ?? 'medium',
+          questionType: uq.questionType ?? 'coding',
+          tags: uq.tags ?? [],
+          testCaseCount: uq.testCases?.length ?? 0,
+        };
+      }),
+  ];
   const types: string[] = JSON.parse(config.questionTypes || '["coding"]');
   const topics: string[] = JSON.parse(config.topics || '[]');
   if (
-    rows.some(
+    allQuestions.some(
       (q) =>
         config.difficulty && config.difficulty !== 'mixed' && q.difficulty !== config.difficulty,
     )
   )
     return 'Selected questions must match the configured difficulty';
-  if (rows.some((q) => !types.includes(q.questionType)))
+  if (allQuestions.some((q) => !types.includes(q.questionType)))
     return 'Selected questions must match the configured question types';
   if (
     topics.some(
       (topic) =>
-        !rows.some((q) =>
-          JSON.parse(q.tags).some((tag: string) => tag.toLowerCase() === topic.toLowerCase()),
+        !allQuestions.some((q) =>
+          q.tags.some((tag: string) => tag.toLowerCase() === topic.toLowerCase()),
         ),
     )
   )
     return 'Selected questions must cover every configured topic';
   if (
-    rows.some(
-      (q) => ['coding', 'debugging', 'sql'].includes(q.questionType) && q._count.testCases === 0,
+    allQuestions.some(
+      (q) => ['coding', 'debugging', 'sql'].includes(q.questionType) && q.testCaseCount === 0,
     )
   )
     return 'Every published question needs test cases';
   return null;
 }
 
+async function resolveUploadedQuestions(
+  tx: any,
+  assessmentId: number,
+  questions: QuestionInput[],
+  uploadedQuestions: UploadedQuestionInput[],
+): Promise<QuestionInput[]> {
+  if (!uploadedQuestions.length || !questions.some((q) => Number(q.questionId) < 0)) {
+    return questions;
+  }
+  const uploadedByTempId = new Map(uploadedQuestions.map((u) => [u.tempId, u]));
+  const idMap = new Map<number, number>();
+  for (const q of questions) {
+    const tempId = Number(q.questionId);
+    if (tempId >= 0 || idMap.has(tempId)) continue;
+    const uq = uploadedByTempId.get(tempId);
+    if (!uq) continue;
+    const created = await tx.question.create({
+      data: {
+        title: uq.title,
+        statement: uq.statement,
+        questionType: uq.questionType ?? 'coding',
+        difficulty: uq.difficulty ?? 'medium',
+        tags: JSON.stringify(uq.tags ?? []),
+        timeLimit: uq.timeLimit ?? 2,
+        memoryLimit: uq.memoryLimit ?? 256000,
+        ownerAssessmentId: assessmentId,
+        starterCodes: uq.starterCodes?.length
+          ? {
+              create: uq.starterCodes.map((sc) => ({
+                languageId: Number(sc.languageId),
+                languageName: String(sc.languageName || 'Java'),
+                code: String(sc.code ?? ''),
+              })),
+            }
+          : undefined,
+        testCases: uq.testCases?.length
+          ? {
+              create: uq.testCases.map((tc) => ({
+                input: String(tc.input ?? ''),
+                expectedOutput: String(tc.expectedOutput ?? ''),
+                isSample: Boolean(tc.isSample),
+              })),
+            }
+          : undefined,
+      },
+      select: { id: true },
+    });
+    idMap.set(tempId, created.id);
+  }
+  return questions.map((q) => ({
+    ...q,
+    questionId: Number(q.questionId) < 0 ? (idMap.get(Number(q.questionId)) ?? q.questionId) : q.questionId,
+  }));
+}
+
+// POST /api/assessments/import-questions — Parse uploaded CSV, PDF, MD/TXT, or ZIP files without adding to Question Bank
+router.post(
+  '/import-questions',
+  adminOnly,
+  uploadQuestionFiles.array('files', 25),
+  async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        return res
+          .status(400)
+          .json({ error: 'Please upload at least one file (.csv, .pdf, .md, .txt, or .zip)' });
+      }
+      const result = await parseQuestionFiles(
+        files.map((f) => ({ originalname: f.originalname, buffer: f.buffer })),
+      );
+      res.json(result);
+    } catch (error) {
+      console.error('Error importing assessment question files:', error);
+      res.status(500).json({ error: 'Failed to parse uploaded question files' });
+    }
+  },
+);
+
 // POST /api/assessments — Create a new assessment
 router.post('/', adminOnly, async (req: Request, res: Response) => {
   try {
-    const { data, questions, error } = parseAssessmentBody(req.body, false);
+    const { data, questions, uploadedQuestions, error } = parseAssessmentBody(req.body, false);
     if (error) return res.status(400).json({ error });
 
-    const configError = await validateQuestionSelection(data, questions ?? []);
+    const configError = await validateQuestionSelection(data, questions ?? [], uploadedQuestions);
     if (configError) return res.status(400).json({ error: configError });
-    const assessment = await prisma.assessment.create({
-      data: {
-        ...(data as { name: string }),
-        questions: questions?.length ? { create: questionRows(questions) } : undefined,
-      },
-      include: questionSummaryInclude,
+    const assessment = await prisma.$transaction(async (tx) => {
+      const created = await tx.assessment.create({
+        data: {
+          ...(data as { name: string }),
+        },
+        select: { id: true },
+      });
+      if (questions?.length) {
+        const resolved = await resolveUploadedQuestions(tx, created.id, questions, uploadedQuestions);
+        await tx.assessmentQuestion.createMany({
+          data: questionRows(resolved).map((row) => ({
+            ...row,
+            assessmentId: created.id,
+          })),
+        });
+      }
+      return tx.assessment.findUnique({
+        where: { id: created.id },
+        include: questionSummaryInclude,
+      });
     });
 
     res.status(201).json(assessment);
@@ -956,7 +1140,7 @@ router.post('/', adminOnly, async (req: Request, res: Response) => {
 router.put('/:id', adminOnly, async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id);
-    const { data, questions, error } = parseAssessmentBody(req.body, true);
+    const { data, questions, uploadedQuestions, error } = parseAssessmentBody(req.body, true);
     if (error) return res.status(400).json({ error });
 
     const existing = await prisma.assessment.findUnique({
@@ -981,7 +1165,11 @@ router.put('/:id', adminOnly, async (req: Request, res: Response) => {
         where: { assessmentId: id },
         select: { questionId: true, marks: true },
       }));
-    const configError = await validateQuestionSelection({ ...existing, ...data }, selection);
+    const configError = await validateQuestionSelection(
+      { ...existing, ...data },
+      selection,
+      questions ? uploadedQuestions : [],
+    );
     if (configError) return res.status(400).json({ error: configError });
     if (
       existing.status === 'published' &&
@@ -996,8 +1184,9 @@ router.put('/:id', adminOnly, async (req: Request, res: Response) => {
     const assessment = await prisma.$transaction(async (tx) => {
       if (questions) {
         await tx.assessmentQuestion.deleteMany({ where: { assessmentId: id } });
+        const resolved = await resolveUploadedQuestions(tx, id, questions, uploadedQuestions);
         await tx.assessmentQuestion.createMany({
-          data: questionRows(questions).map((row) => ({
+          data: questionRows(resolved).map((row) => ({
             ...row,
             assessmentId: id,
           })),

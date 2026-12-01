@@ -42,9 +42,10 @@ model UserSession {
 }
 
 model Question {
-  id           Int       @id @default(autoincrement())
-  ownerInterviewId Int? // null = reusable bank question; otherwise private to this interview
-  title        String
+  id                Int       @id @default(autoincrement())
+  ownerInterviewId  Int? // null = reusable bank question; otherwise private to this interview
+  ownerAssessmentId Int? // null = reusable bank question; otherwise private to this assessment
+  title             String
   questionType String @default("coding")
   settings     Json      @default("{}")
   statement    String    // Markdown text for problem statement
@@ -63,6 +64,7 @@ model Question {
   interviewSubmissions InterviewSubmission[]
   activeInInterviews   Interview[]
   @@index([ownerInterviewId])
+  @@index([ownerAssessmentId])
 }
 
 model StarterCode {

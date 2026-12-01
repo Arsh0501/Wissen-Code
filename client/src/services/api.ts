@@ -7,6 +7,7 @@ import type {
   SubmissionResult,
   Language,
   AssessmentInput,
+  UploadedAssessmentQuestion,
   DashboardData,
   CandidateSummary,
   AssessmentStats,
@@ -175,6 +176,19 @@ export async function getAssessment(id: number): Promise<Assessment> {
 
 export async function createAssessment(assessment: AssessmentInput): Promise<Assessment> {
   const { data } = await api.post('/assessments', assessment);
+  return data;
+}
+
+export async function importAssessmentQuestionFiles(files: File[]): Promise<{
+  questions: Omit<UploadedAssessmentQuestion, 'tempId'>[];
+  warnings: string[];
+  fileCount: number;
+}> {
+  const formData = new FormData();
+  files.forEach((file) => formData.append('files', file));
+  const { data } = await api.post('/assessments/import-questions', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
   return data;
 }
 
