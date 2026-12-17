@@ -25,6 +25,7 @@ import judgeRoutes from './routes/judge';
 import submissionRoutes from './routes/submissions';
 import attemptRoutes from './routes/attempts';
 import candidateRoutes from './routes/candidates';
+import jdPlans from './routes/jd-plans';
 import adminReportRoutes from './routes/admin-reports';
 import adminQuestionRoutes from './routes/admin-questions';
 import { adminInviteRoutes, publicInviteRoutes } from './routes/invites';
@@ -126,6 +127,7 @@ app.get('/api/roles', adminOnly, ownerOnly, (_req, res) =>
 );
 app.use('/api/questions', questionRoutes);
 app.use('/api/interview-question-sets', questionSetRoutes);
+app.use('/api/jd-plans', jdPlans);
 app.use('/api/assessments', assessmentRoutes);
 app.use(
   '/api/judge',

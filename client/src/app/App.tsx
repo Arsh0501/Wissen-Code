@@ -1,3 +1,4 @@
+import { Spinner } from '../components/ui';
 import { lazy, Suspense } from 'react';
 const TeamPage = lazy(() => import('../pages/admin/TeamPage'));
 const AccountAction = lazy(() => import('../pages/auth/AccountAction'));
@@ -226,13 +227,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Suspense
-          fallback={
-            <p role="status" className="p-8">
-              Loading workspace…
-            </p>
-          }
-        >
+        <Suspense fallback={<Spinner label="Loading workspace&hellip;" />}>
           <AppRoutes />
         </Suspense>
       </AuthProvider>

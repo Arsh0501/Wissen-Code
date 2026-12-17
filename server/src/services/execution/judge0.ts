@@ -160,6 +160,7 @@ export async function executeCode(params: {
   cpuTimeLimit?: number;
   memoryLimit?: number;
   expectedOutput?: string;
+  pollForResult?: boolean;
 }): Promise<Judge0Result> {
   return executionLimiter.run(() => executeProvider(params));
 }
@@ -171,6 +172,7 @@ async function executeProvider(params: {
   cpuTimeLimit?: number;
   memoryLimit?: number;
   expectedOutput?: string;
+  pollForResult?: boolean;
 }): Promise<Judge0Result> {
   if (process.env.NODE_ENV === 'production' && isMockMode())
     throw new Error('Mock execution is disabled in production');
@@ -191,7 +193,7 @@ async function executeProvider(params: {
 
   try {
     const response = await axios.post(
-      `${JUDGE0_API_URL}/submissions?base64_encoded=true&wait=true`,
+      `${JUDGE0_API_URL}/submissions?base64_encoded=true&wait=${!params.pollForResult}`,
       submission,
       {
         headers: {
@@ -202,7 +204,24 @@ async function executeProvider(params: {
       },
     );
 
-    const data = response.data;
+    let data = response.data;
+    if (params.pollForResult && data.token) {
+      const token = encodeURIComponent(data.token);
+      const deadline = Date.now() + 120000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        data = (
+          await axios.get(JUDGE0_API_URL + '/submissions/' + token + '?base64_encoded=true', {
+            headers: process.env.JUDGE0_API_KEY
+              ? { 'X-Auth-Token': process.env.JUDGE0_API_KEY }
+              : {},
+            timeout: 15000,
+          })
+        ).data;
+        if (data.status && ![1, 2].includes(data.status.id)) break;
+      }
+      if (!data.status || [1, 2].includes(data.status.id)) throw new Error('Judge0 queue timeout');
+    }
 
     // Decode base64 outputs
     return {

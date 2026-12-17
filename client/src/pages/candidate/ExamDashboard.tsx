@@ -1,3 +1,4 @@
+import { useFirstRows, useIndicator } from '../../components/ui/motion';
 import { sortByCreatedAt } from '../../services/listSort';
 import { readCandidateDashboardState } from '../../services/candidateDashboardState';
 import { ChevronsDown, ChevronsUp, ArrowDownWideNarrow, Search } from 'lucide-react';
@@ -103,6 +104,9 @@ function scoreFill(pct: number) {
 }
 
 export default function ExamDashboard() {
+  const rows = useFirstRows();
+  const rail = useIndicator<HTMLElement>();
+  const assessmentRows = useFirstRows();
   const { candidateName, user } = useAuth();
   const stateKey = `wissen-candidate-dashboard:${user?.id ?? 'anonymous'}`;
   const [savedView] = useState(() => readCandidateDashboardState(stateKey));
@@ -253,8 +257,7 @@ export default function ExamDashboard() {
   return (
     <div className="w-full space-y-6">
       {/* HERO */}
-      <section className="card relative overflow-hidden px-6 py-6 md:px-7">
-        <div className="pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-primary-500/10 blur-3xl" />
+      <section className="dashboard-intro">
         <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div>
             <h1 className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight">
@@ -318,11 +321,11 @@ export default function ExamDashboard() {
       )}
 
       <section className="space-y-4">
-        <nav className="interview-tab-bar" aria-label="Candidate dashboard sections">
+        <nav ref={rail} className="tab-rail" aria-label="Candidate dashboard sections">
           {(['assessments', 'interviews'] as const).map((item) => (
             <button
               key={item}
-              className="interview-tab-button capitalize"
+              className="filter-tab capitalize"
               aria-pressed={view === item}
               onClick={() => {
                 setView(item);
@@ -425,7 +428,7 @@ export default function ExamDashboard() {
           </div>
         </div>
         {view === 'interviews' ? (
-          <div className="grid md:grid-cols-2 gap-4">
+          <div ref={rows} className="record-list">
             {visibleInterviews.map((interview) => {
               const isLive = interview.status === 'in_progress';
               const isScheduled = interview.status === 'scheduled';
@@ -535,7 +538,7 @@ export default function ExamDashboard() {
             })}
           </div>
         ) : (
-          <div className="space-y-3">
+          <div ref={assessmentRows} className="record-list">
             {visibleAssessments.map((a) =>
               a.candidateStatus === 'completed' ? (
                 <div key={a.id} className="card !p-0 overflow-hidden">

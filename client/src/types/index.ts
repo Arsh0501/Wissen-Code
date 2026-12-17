@@ -1,6 +1,7 @@
 // TypeScript interfaces matching the Prisma schema
 
 export interface Question {
+  languageIds?: number[];
   id: number;
   title: string;
   statement: string;
@@ -30,6 +31,8 @@ export interface Question {
 }
 
 export interface StarterCode {
+  fallback?: boolean;
+  hint?: string;
   id: number;
   questionId: number;
   languageId: number;
@@ -97,6 +100,7 @@ export interface Assessment {
   status: AssessmentStatus;
   startAt: string | null;
   endAt: string | null;
+  recordReplay?: boolean;
   shuffleQuestions: boolean;
   allowedLanguages: string; // JSON array of language IDs; empty = all
   showResults: boolean;
@@ -166,6 +170,7 @@ export interface AssessmentInput {
   status: AssessmentStatus;
   startAt: string | null;
   endAt: string | null;
+  recordReplay?: boolean;
   shuffleQuestions: boolean;
   allowedLanguages: number[];
   showResults: boolean;

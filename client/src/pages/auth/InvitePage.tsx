@@ -129,7 +129,13 @@ export default function InvitePage() {
             </div>
           ) : !invite || !a ? (
             <div className="card text-center py-14">
-              <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin mx-auto" />
+              <div aria-hidden="true" className="loading-lines">
+                <div>
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              </div>
             </div>
           ) : invite.canJoin && !showEntry ? (
             <InviteWelcome invite={invite} onContinue={() => setShowEntry(true)} />

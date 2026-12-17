@@ -1,3 +1,4 @@
+import { useFirstRows } from '../../components/ui/motion';
 import RestartAssessmentDialog from '../../components/assessments/RestartAssessmentDialog';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { useAuth } from '../../context/AuthContext';
@@ -34,6 +35,7 @@ import {
 type SortKey = 'score' | 'name' | 'submitted';
 
 export default function SubmissionsViewer() {
+  const rows = useFirstRows();
   const { assessmentId } = useParams();
   const { role } = useAuth();
   const isAdmin = role === 'admin';
@@ -243,7 +245,7 @@ export default function SubmissionsViewer() {
         />
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="metric-strip">
             <StatCard
               label="Completed"
               icon={Users}
@@ -315,7 +317,7 @@ export default function SubmissionsViewer() {
                     <th className="px-5 py-3" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-surface-800/60">
+                <tbody ref={rows} className="divide-y divide-surface-800/60">
                   {candidates.map((c) => (
                     <tr key={c.candidateUserId ?? c.name} className="hover:bg-surface-800/30">
                       <td className="px-5 py-3">

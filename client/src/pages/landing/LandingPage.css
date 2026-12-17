@@ -311,7 +311,6 @@
   background: #dce3ef;
 }
 .hs-scroll-cue svg {
-  animation: hs-nudge 3s ease-in-out infinite;
 }
 /* A complete hiring journey, rendered in the browser rather than a video. */
 .hiring-experience {
@@ -401,7 +400,6 @@
   opacity: 0.55;
 }
 .hx-running .hx-flow-dash {
-  animation: hx-connect 7s linear infinite;
 }
 .hx-side {
   display: flex;
@@ -592,7 +590,6 @@
   background: #7d9de9;
 }
 .hx-running .hx-signal-bars i {
-  animation: hx-bar-breathe 4s calc(var(--item) * -0.28s) ease-in-out infinite;
 }
 .hx-signal-card > p {
   display: flex;
@@ -1147,7 +1144,6 @@
   height: 2px;
   border-radius: 50%;
   background: #9eafd0;
-  animation: hx-typing 1.2s infinite;
 }
 .hx-typing > i:nth-child(2) {
   animation-delay: 0.2s;

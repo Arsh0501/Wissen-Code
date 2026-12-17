@@ -91,13 +91,18 @@ router.get('/', adminOrInterviewer, async (req: Request, res: Response) => {
         ...(tag ? { tags: { contains: JSON.stringify(tag) } } : {}),
       },
       include: {
+        starterCodes: { select: { languageId: true } },
         _count: {
           select: { testCases: true, starterCodes: true, assessments: true },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
-    res.json(req.user?.role === 'admin' ? questions : candidatePayload(questions));
+    const summaries = questions.map(({ starterCodes, ...q }) => ({
+      ...q,
+      languageIds: starterCodes.map((s) => s.languageId),
+    }));
+    res.json(req.user?.role === 'admin' ? summaries : candidatePayload(summaries));
   } catch (error) {
     console.error('Error fetching questions:', error);
     res.status(500).json({ error: 'Failed to fetch questions' });

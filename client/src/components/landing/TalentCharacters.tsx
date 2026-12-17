@@ -94,7 +94,7 @@ export default function TalentCharacters() {
             width="1153"
             height="1364"
             alt="Playful purple Wissen mascot with a laptop and orange sneakers"
-            fetchPriority="high"
+            {...{ fetchpriority: 'high' }}
           />
           <span className="tc-tap-hint">
             <Sparkles size={12} /> Psst. Tap me.

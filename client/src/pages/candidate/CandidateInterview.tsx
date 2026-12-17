@@ -215,7 +215,7 @@ export default function CandidateInterview() {
         <span className="badge">{status.replace(/_/g, ' ')}</span>
       </header>
       {connectionStatus !== 'connected' && (
-        <div className="card mb-5 space-y-2">
+        <div className="mb-5 space-y-2 pb-5 border-b border-surface-800">
           <p>
             {connectionStatus === 'connecting'
               ? 'Connecting to the live interview…'
@@ -236,7 +236,7 @@ export default function CandidateInterview() {
       )}
       {!writtenQuestion && (
         <div className="grid lg:grid-cols-2 gap-5 min-w-0">
-          <section className="card space-y-4 min-w-0 max-w-full overflow-hidden">
+          <section className="space-y-4 min-w-0 max-w-full overflow-hidden">
             <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">
               {activeQuestion?.title || 'Waiting for a question'}
             </h2>

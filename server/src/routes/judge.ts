@@ -1,3 +1,5 @@
+import { executionSource } from '../services/questions/function-starter';
+import { recordRun } from '../services/assessments/replay';
 import { Router, Request, Response } from 'express';
 import { executeCode, LANGUAGE_MAP } from '../services/execution/judge0';
 import prisma from '../database/prisma';
@@ -6,8 +8,11 @@ const router = Router();
 router.use(async (req, res, next) => {
   if (req.method !== 'POST' || req.user?.role !== 'candidate') return next();
   try {
-    const questionId = req.path === '/run-tests' ? Number(req.body.questionId) : undefined;
-    if (questionId !== undefined && !Number.isInteger(questionId))
+    const questionId =
+      req.path === '/run-tests' || req.body.questionId !== undefined
+        ? Number(req.body.questionId)
+        : undefined;
+    if (questionId !== undefined && (!Number.isInteger(questionId) || questionId <= 0))
       return res.status(400).json({ error: 'A valid question ID is required' });
     const sessions = await prisma.assessmentSession.findMany({
       where: {
@@ -44,14 +49,21 @@ router.use(async (req, res, next) => {
 // POST /api/judge/run — Run code against custom input (for "Run code" button)
 router.post('/run', async (req: Request, res: Response) => {
   try {
-    const { sourceCode, languageId, stdin } = req.body;
+    const { sourceCode, languageId, stdin, questionId } = req.body;
 
     if (!sourceCode || !languageId) {
       return res.status(400).json({ error: 'sourceCode and languageId are required' });
     }
 
+    const question =
+      questionId && req.user?.role === 'candidate'
+        ? await prisma.question.findUnique({
+            where: { id: Number(questionId) },
+            select: { title: true, questionType: true, starterCodes: { where: { languageId } } },
+          })
+        : null;
     const result = await executeCode({
-      sourceCode,
+      sourceCode: executionSource(question, languageId, sourceCode),
       languageId,
       stdin: stdin || '',
       cpuTimeLimit: 5,
@@ -71,6 +83,7 @@ router.post('/run', async (req: Request, res: Response) => {
       isError: result.status.id !== 3, // 3 = Accepted (successful execution)
     };
 
+    recordRun(req.body, req.user?.id, 'Custom input ? ' + output.statusDescription);
     res.json(output);
   } catch (error: any) {
     console.error('Judge0 execution error:', error.message);
@@ -98,7 +111,14 @@ router.post('/run-tests', async (req: Request, res: Response) => {
     const question = await prisma.question.findUnique({
       // Interview-private questions execute through the interview APIs only.
       where: { id: questionId },
-      select: { timeLimit: true, memoryLimit: true, questionType: true, ownerInterviewId: true },
+      select: {
+        title: true,
+        starterCodes: { where: { languageId } },
+        timeLimit: true,
+        memoryLimit: true,
+        questionType: true,
+        ownerInterviewId: true,
+      },
     });
     if (question?.ownerInterviewId != null)
       return res.status(404).json({ error: 'Question not found in the shared bank' });
@@ -118,6 +138,10 @@ router.post('/run-tests', async (req: Request, res: Response) => {
     const cpuTimeLimit = question?.timeLimit || 5;
     const memoryLimit = question?.memoryLimit || 256000;
 
+    const compiled =
+      req.user?.role === 'candidate'
+        ? executionSource(question, languageId, sourceCode)
+        : sourceCode;
     const verdicts = [];
 
     for (let i = 0; i < sampleTestCases.length; i++) {
@@ -125,7 +149,7 @@ router.post('/run-tests', async (req: Request, res: Response) => {
 
       try {
         const result = await executeCode({
-          sourceCode: question?.questionType === 'sql' ? `${tc.input}\n${sourceCode}` : sourceCode,
+          sourceCode: question?.questionType === 'sql' ? `${tc.input}\n${sourceCode}` : compiled,
           languageId,
           stdin: question?.questionType === 'sql' ? '' : tc.input,
           expectedOutput: tc.expectedOutput,
@@ -178,6 +202,11 @@ router.post('/run-tests', async (req: Request, res: Response) => {
     // Summary counts
     const passedCount = verdicts.filter((v) => v.passed).length;
 
+    recordRun(
+      req.body,
+      req.user?.id,
+      'Samples ? ' + passedCount + '/' + sampleTestCases.length + ' passed',
+    );
     res.json({
       verdicts,
       totalTestCases: sampleTestCases.length,

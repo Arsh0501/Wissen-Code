@@ -1256,8 +1256,7 @@ select option {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #8055df, #ad86ed);
-  transition: width 0.45s var(--motion-ease);
+  background:var(--accent);
 }
 .interview-mail-hint {
   display: flex;

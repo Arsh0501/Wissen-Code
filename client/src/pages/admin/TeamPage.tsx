@@ -1,3 +1,4 @@
+import { useFirstRows } from '../../components/ui/motion';
 import RoleSelect from '../../components/ui/RoleSelect';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { useState } from 'react';
@@ -15,6 +16,7 @@ type Member = {
   _count?: { sessions: number };
 };
 export default function TeamPage() {
+  const rows = useFirstRows();
   const { user } = useAuth();
   const client = useQueryClient();
   const owner = (user?.accessRole ?? user?.role) === 'admin';
@@ -83,7 +85,7 @@ export default function TeamPage() {
                   <th>Active sessions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={rows}>
                 {query.data?.map((m) => (
                   <tr className="border-t border-surface-800" key={m.id}>
                     <td className="p-3">

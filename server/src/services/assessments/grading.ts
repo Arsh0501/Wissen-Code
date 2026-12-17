@@ -1,3 +1,4 @@
+import { executionSource } from '../questions/function-starter';
 import { scoreChoices } from '../questions/candidate-payload';
 import prisma from '../../database/prisma';
 import { executeCode } from '../execution/judge0';
@@ -47,6 +48,8 @@ export async function gradeAnswer(
   const question = await prisma.question.findUnique({
     where: { id: answer.questionId },
     select: {
+      title: true,
+      starterCodes: { where: { languageId: answer.languageId } },
       timeLimit: true,
       memoryLimit: true,
       questionType: true,
@@ -75,6 +78,7 @@ export async function gradeAnswer(
     orderBy: { id: 'asc' },
   });
 
+  const compiled = executionSource(question, answer.languageId, answer.code);
   let infrastructureFailed = false;
   let passedCount = 0;
   const testCaseResults = [];
@@ -83,7 +87,7 @@ export async function gradeAnswer(
     await onProgress?.();
     try {
       const result = await (dependencies.execute ?? executeCode)({
-        sourceCode: question?.questionType === 'sql' ? `${tc.input}\n${answer.code}` : answer.code,
+        sourceCode: question?.questionType === 'sql' ? `${tc.input}\n${answer.code}` : compiled,
         languageId: answer.languageId,
         stdin: question?.questionType === 'sql' ? '' : tc.input,
         expectedOutput: tc.expectedOutput,

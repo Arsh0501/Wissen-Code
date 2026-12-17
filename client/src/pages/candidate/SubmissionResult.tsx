@@ -16,9 +16,6 @@ import {
   XCircle,
   Trophy,
   ArrowLeft,
-  Clock,
-  Award,
-  Target,
   EyeOff,
   ChevronDown,
   MinusCircle,
@@ -200,10 +197,10 @@ export default function SubmissionResult() {
           provisional.
         </p>
       )}
-      <header className="sticky top-0 z-50 bg-surface-900/80 backdrop-blur-xl border-b border-surface-800">
+      <header className="sticky top-0 z-50 bg-surface-900">
         <div className="max-w-3xl mx-auto px-6 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-primary-600 flex items-center justify-center">
               <Code2 className="w-5 h-5 text-on-accent" />
             </div>
             <span className="text-lg font-bold text-white">Wissen Code</span>
@@ -250,15 +247,13 @@ export default function SubmissionResult() {
         ) : (
           <div className="space-y-6 animate-fade-in">
             {/* Headline */}
-            <div className="card text-center">
+            <div className="text-left">
               <p className="text-sm text-surface-400 mb-1">{e.assessment.name}</p>
-              <div className="flex items-center justify-center gap-3 mb-4">
+              <div className="flex items-center gap-3 mb-4">
                 <h2 className="text-2xl font-bold text-white">Your result</h2>
                 <PassFailBadge passed={!!e.passed} />
               </div>
-              <p
-                className={`text-6xl font-extrabold tabular-nums ${scoreTextClass(e.percentage ?? 0)}`}
-              >
+              <p className={`text-4xl font-bold tabular-nums ${scoreTextClass(e.percentage ?? 0)}`}>
                 {(e.percentage ?? 0).toFixed(1)}%
               </p>
               <p className="text-surface-400 text-sm mt-2">
@@ -266,9 +261,8 @@ export default function SubmissionResult() {
                 {e.assessment.passingScore}%
               </p>
 
-              <div className="grid grid-cols-3 gap-3 mt-6">
-                <div className="bg-surface-800 rounded-lg p-3">
-                  <Award className="w-4 h-4 text-primary-600 mx-auto mb-1" />
+              <div className="flex mt-6 divide-x divide-surface-800">
+                <div className="flex-1 px-3 first:pl-0 text-left">
                   <p className="text-sm font-semibold text-white tabular-nums">
                     {e.questions?.filter((q) => q.score === 100).length}/{e.questions?.length}
                   </p>
@@ -276,8 +270,7 @@ export default function SubmissionResult() {
                     Fully solved
                   </p>
                 </div>
-                <div className="bg-surface-800 rounded-lg p-3">
-                  <Target className="w-4 h-4 text-primary-600 mx-auto mb-1" />
+                <div className="flex-1 px-3 first:pl-0 text-left">
                   <p className="text-sm font-semibold text-white tabular-nums">
                     {e.questions?.reduce((a, q) => a + q.passedTestCases, 0)}/
                     {e.questions?.reduce((a, q) => a + q.totalTestCases, 0)}
@@ -286,8 +279,7 @@ export default function SubmissionResult() {
                     Tests passed
                   </p>
                 </div>
-                <div className="bg-surface-800 rounded-lg p-3">
-                  <Clock className="w-4 h-4 text-primary-600 mx-auto mb-1" />
+                <div className="flex-1 px-3 first:pl-0 text-left">
                   <p className="text-sm font-semibold text-white tabular-nums">
                     {formatDuration(e.timeTakenSeconds)}
                   </p>

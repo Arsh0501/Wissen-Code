@@ -1,3 +1,4 @@
+import { saveFrame } from '../services/assessments/replay';
 import { asynchronousGrading, enqueueGrading } from '../platform/jobs/grading-jobs';
 import { queueWebhook } from '../platform/mail/webhooks';
 import { Router, Request, Response } from 'express';
@@ -172,6 +173,7 @@ async function getWritableSession(req: Request, res: Response) {
     select: {
       id: true,
       assessmentId: true,
+      recordReplay: true,
       candidateName: true,
       candidateUserId: true,
       invalidatedAt: true,
@@ -247,6 +249,7 @@ async function checkDraft(
         !allowed.includes(draft.languageId))
   )
     throw new WorkflowError('Question or language is not allowed in this assessment');
+  return link.question.questionType;
 }
 
 function draftData(d: any) {
@@ -273,7 +276,7 @@ router.put('/:id/answer', async (req: Request, res: Response) => {
     const session = await getWritableSession(req, res);
     if (!session) return;
 
-    await checkDraft(session, req.body);
+    const kind = await checkDraft(session, req.body);
     const draft = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "AssessmentSession" WHERE id = ${session.id} FOR UPDATE`;
       const current = await tx.assessmentSession.findUniqueOrThrow({ where: { id: session.id } });
@@ -286,6 +289,10 @@ router.put('/:id/answer', async (req: Request, res: Response) => {
       });
     });
 
+    if (session.recordReplay && ['coding', 'debugging', 'sql'].includes(kind))
+      void saveFrame(session.id, draft).catch(() =>
+        console.warn('Could not record draft checkpoint'),
+      );
     res.json(draft);
   } catch (error: any) {
     if (error instanceof WorkflowError)
@@ -307,7 +314,12 @@ router.post('/:id/save-all-drafts', async (req: Request, res: Response) => {
     const session = await getWritableSession(req, res);
     if (!session) return;
 
-    for (const draft of drafts) await checkDraft(session, draft);
+    const revisions = [];
+    for (const draft of drafts) {
+      const kind = await checkDraft(session, draft);
+      if (session.recordReplay && ['coding', 'debugging', 'sql'].includes(kind))
+        revisions.push(draft);
+    }
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "AssessmentSession" WHERE id = ${session.id} FOR UPDATE`;
       const current = await tx.assessmentSession.findUniqueOrThrow({ where: { id: session.id } });
@@ -330,6 +342,10 @@ router.post('/:id/save-all-drafts', async (req: Request, res: Response) => {
         });
     });
 
+    for (const revision of revisions)
+      void saveFrame(session.id, revision).catch(() =>
+        console.warn('Could not record draft checkpoint'),
+      );
     res.json({ saved: drafts.length });
   } catch (error: any) {
     if (error instanceof WorkflowError)

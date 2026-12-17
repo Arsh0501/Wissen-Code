@@ -1,3 +1,5 @@
+import { useIndicator, useFirstRows } from '../../components/ui/motion';
+import JDPlanner from './JDPlanner';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, Link, useLocation } from 'react-router-dom';
 import StringListInput from '../../components/forms/StringListInput';
@@ -159,12 +161,15 @@ function Toggle({
 }
 
 export default function AssessmentForm() {
+  const rail = useIndicator<HTMLDivElement>();
+  const rows = useFirstRows();
   const { id } = useParams();
   const editId = id ? parseInt(id) : null;
   const navigate = useNavigate();
   const location = useLocation();
 
   const [form, setForm] = useState<AssessmentInput>(EMPTY_FORM);
+  const [attached, setAttached] = useState<Question[]>([]);
   const [bank, setBank] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState<StepKey>('details');
@@ -214,16 +219,17 @@ export default function AssessmentForm() {
 
         if (editId) {
           const a = await getAssessment(editId);
+          setAttached(a.questions.map((aq) => aq.question));
           setOriginalStatus(a.status);
           setCandidateCount(a.stats?.candidatesStarted ?? 0);
           setForm({
             questionCount: a.questionCount ?? a.questions.length,
             difficulty: a.difficulty ?? 'mixed',
             questionTypes: parseJsonArray<string>(a.questionTypes || '["coding"]').filter((type) =>
-              ['coding', 'mcq'].includes(type),
+              ['coding', 'mcq', 'debugging', 'sql', 'written', 'project'].includes(type),
             ),
             topics: [],
-            requiredSkills: [],
+            requiredSkills: parseJsonArray<string>(a.requiredSkills || '[]'),
             allowedEmails: parseJsonArray<string>(a.allowedEmails || '[]'),
             allowedDomains: [],
             maxAttempts: a.maxAttempts ?? 1,
@@ -235,6 +241,7 @@ export default function AssessmentForm() {
             status: a.status,
             startAt: a.startAt,
             endAt: a.endAt,
+            recordReplay: a.recordReplay,
             shuffleQuestions: a.shuffleQuestions,
             allowedLanguages: parseJsonArray<number>(a.allowedLanguages),
             showResults: a.showResults,
@@ -255,7 +262,10 @@ export default function AssessmentForm() {
   const set = <K extends keyof AssessmentInput>(key: K, value: AssessmentInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
-  const byId = useMemo(() => new Map(bank.map((q) => [q.id, q])), [bank]);
+  const byId = useMemo(
+    () => new Map([...attached, ...bank].map((q) => [q.id, q])),
+    [bank, attached],
+  );
   const allTags = useMemo(
     () => Array.from(new Set(bank.flatMap((q) => parseJsonArray(q.tags)))).sort(),
     [bank],
@@ -514,7 +524,7 @@ export default function AssessmentForm() {
       )}
 
       {/* Stepper */}
-      <div className="workflow-stepper flex gap-2 mb-6 overflow-x-auto">
+      <div ref={rail} className="workflow-stepper flex gap-2 mb-6 overflow-x-auto">
         {STEPS.map((s, i) => {
           const hasError = !!errors[s.key]?.length;
           const active = s.key === step;
@@ -562,6 +572,7 @@ export default function AssessmentForm() {
       {/* Step 1: Details */}
       {step === 'details' && (
         <div className="card space-y-5 animate-fade-in">
+          {!generatedId && form.questions.length === 0 && <JDPlanner bank={bank} form={form} />}
           <div>
             <label className="label" htmlFor="a-name">
               Assessment name *
@@ -651,85 +662,85 @@ export default function AssessmentForm() {
                       + New question
                     </Link>
                   </div>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
-                <input
-                  className="input pl-9 py-1.5 text-sm"
-                  placeholder="Search questions..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
-                  className="input py-1.5 text-sm"
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value)}
-                >
-                  <option value="">All difficulties</option>
-                  <option value="easy">Easy</option>
-                  <option value="medium">Medium</option>
-                  <option value="hard">Hard</option>
-                </select>
-                <select
-                  className="input py-1.5 text-sm"
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value)}
-                >
-                  <option value="">All topics</option>
-                  {allTags.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input py-1.5 text-sm sm:col-span-2"
-                  aria-label="Question type"
-                  value={bankQuestionType}
-                  onChange={(e) => setBankQuestionType(e.target.value)}
-                >
-                  <option value="">All types</option>
-                  <option value="coding">Coding</option>
-                  <option value="mcq">MCQ</option>
-                </select>
-              </div>
-            </div>
-            <ul className="divide-y divide-surface-800/60 overflow-y-auto max-h-[480px]">
-              {available.map((q) => (
-                <li
-                  key={q.id}
-                  className="flex items-center gap-3 px-4 py-3 hover:bg-surface-800/30"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-surface-100 truncate">{q.title}</p>
-                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                      <span className={`badge-${q.difficulty}`}>{q.difficulty}</span>
-                      {parseJsonArray(q.tags)
-                        .slice(0, 3)
-                        .map((t) => (
-                          <span key={t} className="text-[11px] text-surface-500">
-                            #{t}
-                          </span>
-                        ))}
-                      <span className="text-[11px] text-surface-600">
-                        · {q._count?.testCases ?? 0} tests
-                      </span>
-                    </div>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
+                    <input
+                      className="input pl-9 py-1.5 text-sm"
+                      placeholder="Search questions..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
                   </div>
-                  <button
-                    onClick={() => addQuestion(q)}
-                    className="btn-outline text-xs px-2.5 py-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add
-                  </button>
-                </li>
-              ))}
-              {available.length === 0 && (
-                <li className="text-sm text-surface-500 text-center py-10">
-                  {bank.length === 0 ? 'The question bank is empty.' : 'No matching questions.'}
-                </li>
-              )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      className="input py-1.5 text-sm"
+                      value={difficulty}
+                      onChange={(e) => setDifficulty(e.target.value)}
+                    >
+                      <option value="">All difficulties</option>
+                      <option value="easy">Easy</option>
+                      <option value="medium">Medium</option>
+                      <option value="hard">Hard</option>
+                    </select>
+                    <select
+                      className="input py-1.5 text-sm"
+                      value={tag}
+                      onChange={(e) => setTag(e.target.value)}
+                    >
+                      <option value="">All topics</option>
+                      {allTags.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="input py-1.5 text-sm sm:col-span-2"
+                      aria-label="Question type"
+                      value={bankQuestionType}
+                      onChange={(e) => setBankQuestionType(e.target.value)}
+                    >
+                      <option value="">All types</option>
+                      <option value="coding">Coding</option>
+                      <option value="mcq">MCQ</option>
+                    </select>
+                  </div>
+                </div>
+                <ul className="divide-y divide-surface-800/60 overflow-y-auto max-h-[480px]">
+                  {available.map((q) => (
+                    <li
+                      key={q.id}
+                      className="flex items-center gap-3 px-4 py-3 hover:bg-surface-800/30"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm text-surface-100 truncate">{q.title}</p>
+                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                          <span className={`badge-${q.difficulty}`}>{q.difficulty}</span>
+                          {parseJsonArray(q.tags)
+                            .slice(0, 3)
+                            .map((t) => (
+                              <span key={t} className="text-[11px] text-surface-500">
+                                #{t}
+                              </span>
+                            ))}
+                          <span className="text-[11px] text-surface-600">
+                            · {q._count?.testCases ?? 0} tests
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => addQuestion(q)}
+                        className="btn-outline text-xs px-2.5 py-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
+                    </li>
+                  ))}
+                  {available.length === 0 && (
+                    <li className="text-sm text-surface-500 text-center py-10">
+                      {bank.length === 0 ? 'The question bank is empty.' : 'No matching questions.'}
+                    </li>
+                  )}
                 </ul>
               </>
             ) : (
@@ -842,7 +853,9 @@ export default function AssessmentForm() {
                             onClick={() => addQuestion(toDisplayQuestion(uq))}
                             className="btn-outline text-xs px-2.5 py-1 shrink-0"
                           >
-                            {alreadySelected ? 'Added' : (
+                            {alreadySelected ? (
+                              'Added'
+                            ) : (
                               <>
                                 <Plus className="w-3.5 h-3.5" /> Add
                               </>
@@ -1020,6 +1033,13 @@ export default function AssessmentForm() {
           <div className="card space-y-4">
             <h2 className="text-sm font-semibold text-white">Candidate experience</h2>
             <Toggle
+              icon={BarChart3}
+              label="Record code evolution"
+              hint="Save code revisions and run outcomes for admin review. Applies to new attempts."
+              checked={!!form.recordReplay}
+              onChange={(v) => set('recordReplay', v)}
+            />
+            <Toggle
               icon={Shuffle}
               label="Shuffle question order"
               hint="Each candidate gets a different (but stable) question order."
@@ -1085,7 +1105,7 @@ export default function AssessmentForm() {
                   <th className="text-right font-medium py-2">Marks</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-surface-800/60">
+              <tbody ref={rows} className="divide-y divide-surface-800/60">
                 {selectedQuestions.map((sq, i) => (
                   <tr key={sq.questionId}>
                     <td className="py-2 text-surface-500">{i + 1}</td>
@@ -1187,6 +1207,8 @@ export default function AssessmentForm() {
               {[
                 { value: 'coding', label: 'Coding' },
                 { value: 'mcq', label: 'MCQ' },
+                { value: 'sql', label: 'SQL' },
+                { value: 'debugging', label: 'Debugging' },
               ].map((type) => (
                 <label key={type.value} className="flex items-center gap-2 text-sm">
                   <input
@@ -1206,7 +1228,7 @@ export default function AssessmentForm() {
               ))}
             </div>
             <p className="text-xs text-surface-400">
-              Select either type or both to combine coding and MCQ questions in one assessment.
+              Select all question formats used in this assessment.
             </p>
           </fieldset>
           <label className="label">

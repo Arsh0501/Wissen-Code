@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Worker } from 'bullmq';
+import { startJDWorker } from './jd';
 import prisma from '../database/prisma';
 import { publishAIResults } from '../ai/realtime';
 import { redisConnection } from '../ai/queue';
@@ -36,6 +37,7 @@ async function processJob(id: string) {
     throw error;
   }
 }
+const closeJD = startJDWorker();
 const connection = redisConnection(true);
 const worker = new Worker('wissen-ai', (job) => processJob(job.data.id), {
   connection: connection as any,
@@ -44,7 +46,7 @@ const worker = new Worker('wissen-ai', (job) => processJob(job.data.id), {
 });
 worker.on('failed', (_job, error) => console.error('AI job failed:', error.message));
 async function close() {
-  await worker.close();
+  await Promise.all([worker.close(), closeJD()]);
   await connection.quit();
   await prisma.$disconnect();
 }

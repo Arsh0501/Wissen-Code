@@ -1,3 +1,4 @@
+import { useIndicator, Figure, useFirstRows } from '../../components/ui/motion';
 import DateSortControl from '../../components/ui/DateSortControl';
 import { sortByCreatedAt, type DateSortOrder } from '../../services/listSort';
 import { useState } from 'react';
@@ -41,6 +42,8 @@ export interface InterviewSummary {
 }
 
 export default function InterviewsPage() {
+  const rows = useFirstRows();
+  const rail = useIndicator<HTMLDivElement>();
   const { role } = useAuth();
   const schedulingOnly = role === 'admin';
   const reviewStep = schedulingOnly ? 2 : 3;
@@ -688,14 +691,13 @@ export default function InterviewsPage() {
       )}
 
       {/* Metrics filter cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5">
+      <div ref={rail} className="metric-strip metric-filters mb-5">
         {['scheduled', 'in_progress', 'completed', 'cancelled', 'expired'].map((value) => {
           const count = list.data?.filter((i) => i.status === value).length ?? 0;
           return (
             <button
-              className={`card text-left transition-all p-4 ${
-                status === value ? 'ring-2 ring-primary-500 bg-surface-800' : 'hover:bg-surface-850'
-              }`}
+              className="metric"
+              data-active={status === value}
               key={value}
               onClick={() => setStatus((prev) => (prev === value ? '' : value))}
             >
@@ -711,7 +713,9 @@ export default function InterviewsPage() {
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                 )}
               </div>
-              <strong className="block text-2xl mt-1 text-white">{count}</strong>
+              <strong className="block text-2xl mt-1 text-white">
+                {list.data ? <Figure>{count}</Figure> : count}
+              </strong>
             </button>
           );
         })}
@@ -770,7 +774,7 @@ export default function InterviewsPage() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div ref={rows} className="record-list">
           {!visible.length && (
             <div className="card text-center py-8 text-surface-400">
               {list.data?.length

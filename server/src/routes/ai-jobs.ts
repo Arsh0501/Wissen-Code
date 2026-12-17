@@ -129,7 +129,7 @@ router.get(
   wrap(async (req: any, res: any) =>
     res.json(
       await prisma.aIJob.findMany({
-        where: { authorId: req.user.id },
+        where: { authorId: req.user.id, kind: { not: 'jd-assessment' } },
         orderBy: { createdAt: 'desc' },
         take: 100,
       }),
@@ -140,7 +140,7 @@ router.get(
   '/:id',
   wrap(async (req: any, res: any) => {
     const job = await prisma.aIJob.findFirst({
-      where: { id: req.params.id, authorId: req.user.id },
+      where: { id: req.params.id, kind: { not: 'jd-assessment' }, authorId: req.user.id },
     });
     if (!job) return res.status(404).json({ error: 'Job not found' });
     res.json({
@@ -158,7 +158,12 @@ router.post(
   '/:id/retry',
   wrap(async (req: any, res: any) => {
     const job = await prisma.aIJob.findFirst({
-      where: { id: req.params.id, authorId: req.user.id, status: 'failed' },
+      where: {
+        id: req.params.id,
+        kind: { not: 'jd-assessment' },
+        authorId: req.user.id,
+        status: 'failed',
+      },
     });
     if (!job) return res.status(409).json({ error: 'Only failed jobs can be retried' });
     if (!process.env.REDIS_URL) return res.json(await runInlineJob(job.id));

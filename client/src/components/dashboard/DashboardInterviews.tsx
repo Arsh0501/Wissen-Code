@@ -1,3 +1,4 @@
+import { useIndicator, useFirstRows } from '../ui/motion';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -26,6 +27,8 @@ const statusClass = (status: string) =>
         : 'bg-surface-800 text-surface-400';
 
 export default function DashboardInterviews() {
+  const rail = useIndicator<HTMLElement>();
+  const rows = useFirstRows();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [expanded, setExpanded] = useState(false);
@@ -55,7 +58,7 @@ export default function DashboardInterviews() {
   );
   const visible = expanded ? matching : matching.slice(0, 5);
   return (
-    <section aria-labelledby="dashboard-interviews-title" className="card p-0 overflow-hidden">
+    <section aria-labelledby="dashboard-interviews-title" className="dashboard-list">
       <div className="flex items-center justify-between px-5 py-4 border-b border-surface-800">
         <h2
           id="dashboard-interviews-title"
@@ -67,23 +70,18 @@ export default function DashboardInterviews() {
           Manage all ?
         </Link>
       </div>
-      <div className="flex items-center gap-3 px-5 py-3 border-b border-surface-800">
-        <nav
-          aria-label="Interview status filters"
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-        >
+      <div className="list-controls">
+        <nav ref={rail} aria-label="Interview status filters" className="tab-rail">
           {filters.map(({ value, label }) => (
             <button
               key={value}
               type="button"
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${filter === value ? 'bg-primary-500/10 text-primary-700' : 'text-surface-500 hover:bg-surface-950 hover:text-surface-200'}`}
+              className="filter-tab"
             >
               {label}
-              <span
-                className={`rounded-md px-1.5 py-0.5 tabular-nums ${filter === value ? 'bg-primary-500/10' : 'bg-surface-800/70'}`}
-              >
+              <span className="tab-total">
                 {value === 'all'
                   ? interviews.length
                   : interviews.filter((interview) => interview.status === value).length}
@@ -153,7 +151,7 @@ export default function DashboardInterviews() {
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-surface-800/60">
+            <tbody ref={rows} className="divide-y divide-surface-800/60">
               {visible.map((interview) => (
                 <tr key={interview.id} className="hover:bg-surface-800/30">
                   <td className="px-5 py-4 min-w-[220px] max-w-[320px]">
@@ -177,7 +175,7 @@ export default function DashboardInterviews() {
                   </td>
                   <td className="px-5 py-3">{interview.interviewer?.name || 'Unassigned'}</td>
                   <td className="px-5 py-3">
-                    <span className={`badge ${statusClass(interview.status)}`}>
+                    <span className={`status-dot ${statusClass(interview.status)}`}>
                       {filters.find((item) => item.value === interview.status)?.label ??
                         interview.status.replace(/_/g, ' ')}
                     </span>
@@ -192,7 +190,7 @@ export default function DashboardInterviews() {
                   <td className="px-5 py-3 text-right">
                     <Link
                       to={`/admin/interviews/${interview.id}`}
-                      className="btn-ghost text-xs px-2 py-1"
+                      className="btn-ghost row-action text-xs px-2 py-1"
                     >
                       View details<span className="sr-only"> for {interview.title}</span>
                     </Link>

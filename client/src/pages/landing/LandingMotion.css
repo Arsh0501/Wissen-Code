@@ -131,7 +131,6 @@
   color: #fe956a;
   margin-left: 6px;
   vertical-align: 8px;
-  animation: gz-star-rotate 24s linear infinite;
 }
 .genz-site .hs-hero-subtitle {
   text-align: left;
@@ -183,7 +182,6 @@
   background: #eee2ff;
   border-radius: 44% 55% 48% 45%;
   transform: rotate(-8deg);
-  animation: gz-blob 14s ease-in-out infinite alternate;
   z-index: -2;
 }
 .tc-orbit {
@@ -209,7 +207,6 @@
   border: 0;
   padding: 0;
   position: relative;
-  animation: gz-float 6s ease-in-out infinite;
 }
 .tc-mascot-button > img {
   width: 100%;
@@ -254,7 +251,6 @@
   padding: 10px 13px;
   border-radius: 100px;
   box-shadow: 2px 3px 0 #e8dfce70;
-  animation: gz-float 7s -3s ease-in-out infinite;
 }
 .tc-tag-schedule {
   top: 35px;
@@ -297,14 +293,12 @@
   font-size: 52px;
   left: 9px;
   top: 174px;
-  animation: gz-star-rotate 30s linear infinite;
 }
 .tc-star-two {
   right: 33px;
   bottom: 67px;
   font-size: 34px;
   color: #a58abd;
-  animation: gz-star-rotate 25s linear infinite reverse;
 }
 .tc-sticker {
   position: absolute;
@@ -354,7 +348,6 @@
     0 7px 0 #b8cc7910;
   transform: rotate(12deg);
   z-index: 4;
-  animation: gz-green-bob 5.5s -1.5s ease-in-out infinite;
 }
 .tc-green-eyes {
   display: flex;
@@ -374,7 +367,6 @@
   background: #fffef8;
   border: 1px solid #b3c77760;
   border-radius: 50%;
-  animation: gz-blink 6.2s infinite;
 }
 .tc-green-eyes > i::after {
   content: '';
@@ -409,7 +401,6 @@
   border-radius: 100px;
   transform: rotate(-30deg);
   transform-origin: left;
-  animation: gz-hand 5s ease-in-out infinite;
 }
 .tc-code-character {
   position: absolute;
@@ -423,7 +414,6 @@
   box-shadow: 2px 4px 0 #d5c7ac38;
   transform: rotate(8deg);
   z-index: 4;
-  animation: gz-green-bob 7s -4s ease-in-out infinite;
 }
 .tc-code-character > div {
   height: 22px;
@@ -548,7 +538,6 @@
 .gz-ticker > div {
   display: flex;
   width: max-content;
-  animation: gz-marquee 28s linear infinite;
 }
 .gz-ticker-copy {
   display: flex;
@@ -720,7 +709,6 @@
 }
 .genz-site .hs-candidate-spark {
   color: #d49f7a;
-  animation: gz-star-rotate 30s linear infinite;
 }
 .genz-site .hs-audience-grid .hs-button {
   border-radius: 100px;

@@ -1,3 +1,4 @@
+import { useFirstRows } from '../../components/ui/motion';
 import DateSortControl from '../../components/ui/DateSortControl';
 import { sortByCreatedAt, type DateSortOrder } from '../../services/listSort';
 import { useState } from 'react';
@@ -68,6 +69,7 @@ export interface GeneratedQuestion {
 }
 
 export default function InterviewerDashboard() {
+  const rows = useFirstRows();
   const { user } = useAuth();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -165,7 +167,7 @@ export default function InterviewerDashboard() {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="card px-6 py-5 md:px-7">
+      <div className="dashboard-intro">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-2xl md:text-3xl font-semibold text-surface-100 tracking-tight leading-tight break-words">
@@ -294,7 +296,7 @@ export default function InterviewerDashboard() {
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div ref={rows} className="record-list">
           {visibleInterviews.map((interview) => {
             const timing = getStartWindowInfo(interview.scheduledAt, interview.timeLimitMinutes);
             const isLive = interview.status === 'in_progress';

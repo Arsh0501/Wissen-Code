@@ -1,3 +1,4 @@
+import { useIndicator, useFirstRows } from '../../components/ui/motion';
 import AssessmentActionsDialog from '../../components/assessments/AssessmentActionsDialog';
 import DateSortControl from '../../components/ui/DateSortControl';
 import { sortByCreatedAt, type DateSortOrder } from '../../services/listSort';
@@ -52,6 +53,8 @@ const LANGUAGE_NAMES: Record<number, string> = {
 };
 
 export default function AssessmentManager() {
+  const rail = useIndicator<HTMLDivElement>();
+  const rows = useFirstRows();
   const navigate = useNavigate();
   const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [shareFor, setShareFor] = useState<Assessment | null>(null);
@@ -142,14 +145,13 @@ export default function AssessmentManager() {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div className="flex gap-1 p-1 rounded-lg bg-surface-900 border border-surface-800 overflow-x-auto">
+        <div ref={rail} className="tab-rail">
           {FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
-              className={`px-3 py-1.5 rounded-md text-sm whitespace-nowrap transition-colors ${
-                filter === f.key ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-white'
-              }`}
+              className="filter-tab"
+              data-active={filter === f.key}
             >
               {f.label}{' '}
               <span className="text-surface-500 text-xs tabular-nums">{counts[f.key]}</span>
@@ -191,7 +193,7 @@ export default function AssessmentManager() {
       ) : visible.length === 0 ? (
         <p className="text-center text-surface-500 py-16">No assessments match this filter.</p>
       ) : (
-        <div className="grid gap-4">
+        <div ref={rows} className="record-list">
           {visible.map((a) => {
             const langs = parseJsonArray<number>(a.allowedLanguages);
             const totalMarks = a.questions.reduce((acc, q) => acc + (q.marks ?? 0), 0);

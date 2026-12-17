@@ -1,3 +1,4 @@
+import { Figure } from './motion';
 import React from 'react';
 import type { Availability } from '../../types';
 import { CheckCircle, XCircle } from 'lucide-react';
@@ -74,14 +75,7 @@ const AVAILABILITY_STYLES: Record<Availability, { label: string; className: stri
 
 export function AvailabilityBadge({ value }: { value?: Availability }) {
   const style = AVAILABILITY_STYLES[value || 'draft'];
-  return (
-    <span className={`badge ring-1 ${style.className}`}>
-      {value === 'open' && (
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse-dot" />
-      )}
-      {style.label}
-    </span>
-  );
+  return <span className={`status-dot ${style.className}`}>{style.label}</span>;
 }
 
 export function PassFailBadge({ passed }: { passed: boolean }) {
@@ -100,8 +94,6 @@ export function StatCard({
   label,
   value,
   hint,
-  icon: Icon,
-  tone = 'bg-primary-500/10 text-primary-700',
 }: {
   label: string;
   value: React.ReactNode;
@@ -111,40 +103,31 @@ export function StatCard({
   tone?: string;
 }) {
   return (
-    <div className="stat-card card p-5 relative overflow-hidden transition-shadow hover:shadow-md hover:shadow-surface-700/30">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs min-h-[2.5em] font-medium text-surface-500 uppercase tracking-wider">
-            {label}
-          </p>
-          <p className="text-3xl font-bold text-white mt-2 tabular-nums tracking-tight">{value}</p>
-        </div>
-        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
-          <Icon className="w-5 h-5" />
-        </div>
-      </div>
-      {hint && (
-        <p className="text-xs text-surface-500 mt-3 pt-3 border-t border-surface-800">{hint}</p>
-      )}
+    <div className="metric">
+      <p className="metric-label">{label}</p>
+      <p className="metric-value">
+        <Figure>{value}</Figure>
+      </p>
+      {hint && <p className="metric-note">{hint}</p>}
     </div>
   );
 }
 
 export function Spinner({ label }: { label?: string }) {
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="flex flex-col items-center justify-center py-20 text-surface-500"
-    >
-      <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin mb-3" />
-      <p className="text-sm">{label || 'Loading…'}</p>
+    <div role="status" aria-live="polite" className="loading-lines">
+      <span className="sr-only">{label || 'Loading...'}</span>
+      <div aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
     </div>
   );
 }
 
 export function EmptyState({
-  icon: Icon,
   title,
   body,
   action,
@@ -155,12 +138,9 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="text-center py-14 px-5 max-w-lg mx-auto">
-      <div className="w-16 h-16 rounded-2xl bg-primary-500/5 border border-primary-500/10 flex items-center justify-center mx-auto mb-5">
-        <Icon className="w-7 h-7 text-primary-600" />
-      </div>
-      <h3 className="text-lg font-semibold text-surface-200 mb-2">{title}</h3>
-      {body && <p className="text-surface-500 text-sm mb-6">{body}</p>}
+    <div className="empty-line">
+      <h3 className="text-sm font-medium text-surface-200">{title}</h3>
+      {body && <p className="text-surface-500 text-sm">{body}</p>}
       {action}
     </div>
   );

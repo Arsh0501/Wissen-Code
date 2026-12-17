@@ -222,6 +222,8 @@ export function apiError(err: any, fallback = 'Something went wrong'): string {
 // ---- Judge / Run Code ----
 
 export async function runCode(params: {
+  sessionId?: number;
+  questionId?: number;
   sourceCode: string;
   languageId: number;
   stdin?: string;
@@ -231,6 +233,7 @@ export async function runCode(params: {
 }
 
 export async function runTests(params: {
+  sessionId?: number;
   sourceCode: string;
   languageId: number;
   questionId: number;

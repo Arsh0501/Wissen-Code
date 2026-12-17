@@ -1,3 +1,4 @@
+import { useIndicator } from '../ui/motion';
 import { Link, NavLink } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import BrandLogo from '../landing/BrandLogo';
@@ -6,6 +7,7 @@ import { getNavItemsForRole } from './navItems';
 
 export default function Sidebar() {
   const { role, user } = useAuth();
+  const rail = useIndicator<HTMLElement>();
   const items = getNavItemsForRole(role, user?.accessRole);
 
   return (
@@ -18,7 +20,7 @@ export default function Sidebar() {
         {role === 'admin' ? 'MAKE GREAT CONNECTIONS' : 'YOUR NEXT CHAPTER'}
       </p>
 
-      <nav aria-label="Primary" className="flex-1 px-3 py-5 space-y-1.5">
+      <nav ref={rail} aria-label="Primary" className="side-rail flex-1 px-3 py-5 space-y-1.5">
         {items.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

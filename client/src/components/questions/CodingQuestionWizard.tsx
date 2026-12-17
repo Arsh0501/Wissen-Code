@@ -1,3 +1,4 @@
+import { useIndicator } from '../ui/motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -46,6 +47,7 @@ function lastStep(d?: CodingDraft) {
             : 5;
 }
 export default function CodingQuestionWizard() {
+  const rail = useIndicator<HTMLElement>();
   const panelRef = useRef<HTMLElement>(null);
   const [panelHeight, setPanelHeight] = useState<number>();
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -335,11 +337,11 @@ export default function CodingQuestionWizard() {
       {sidebarOpen && (
         <aside
           id="coding-draft-sidebar"
-          className="hidden lg:block card p-3 space-y-2 max-h-[calc(100dvh-18rem)] overflow-y-auto"
+          className="hidden lg:block py-3 space-y-2 max-h-[calc(100dvh-18rem)] overflow-y-auto"
         >
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-outline w-full"
             disabled={busy}
             onClick={() => select(null)}
           >
@@ -411,13 +413,13 @@ export default function CodingQuestionWizard() {
               {draft?.content.title ?? 'Create coding question'}
             </h2>
           </div>
-          <nav aria-label="Coding question steps" className="flex gap-1 overflow-x-auto">
+          <nav aria-label="Coding question steps" ref={rail} className="tab-rail">
             {steps.map((name, index) => (
               <button
                 key={name}
                 type="button"
                 aria-current={step === index ? 'step' : undefined}
-                className={`shrink-0 rounded-lg px-3 py-2 text-sm ${step === index ? 'bg-primary-500 text-white' : 'bg-surface-800 text-surface-400'}`}
+                className="filter-tab"
                 disabled={busy || index > maxStep}
                 onClick={() => go(index)}
               >

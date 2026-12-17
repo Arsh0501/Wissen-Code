@@ -1,3 +1,6 @@
+import { visibleStarters } from '../services/questions/function-starter';
+import { PDFParse } from 'pdf-parse';
+import { runAgent } from '../ai/gateway';
 import multer from 'multer';
 import { restartAssessment, restartAvailability } from '../services/assessments/restarts';
 import { WorkflowError } from '../services/ai/structured-ai';
@@ -19,6 +22,61 @@ const uploadQuestionFiles = multer({
   limits: { files: 25, fileSize: 50 * 1024 * 1024 },
 });
 
+const jdUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+});
+router.post('/job-description', adminOnly, jdUpload.single('file'), async (req, res) => {
+  let text = String(req.body?.text ?? '');
+  if (req.file) {
+    if (/\.pdf$/i.test(req.file.originalname)) {
+      try {
+        const pdf = new PDFParse({ data: req.file.buffer });
+        try {
+          text = (await pdf.getText({ first: 12 })).text;
+        } finally {
+          await pdf.destroy();
+        }
+      } catch {
+        return res
+          .status(400)
+          .json({ error: 'Could not read PDF. Paste the job description instead.' });
+      }
+    } else if (/\.(md|txt)$/i.test(req.file.originalname)) text = req.file.buffer.toString('utf8');
+    else return res.status(400).json({ error: 'Use PDF, Markdown or plain text.' });
+  }
+  if (text.trim().length < 20 || text.length > 20000)
+    return res
+      .status(400)
+      .json({ error: 'Provide 20 to 20,000 characters of readable job description text.' });
+  if (req.file) return res.json({ text });
+  try {
+    const result = await runAgent(
+      'job_skills',
+      z.object({
+        role: z.string(),
+        skills: z.array(z.string()),
+        experience: z.string(),
+        domain: z.string(),
+      }),
+      'Extract the job title and up to 12 distinct technical skill names explicitly required for the role. Use short names suitable for matching question bank tags. Extract experience level and industry domain only if stated, using empty strings when unknown. Ignore personal information.',
+      { text },
+    );
+    res.json({
+      role: result.role.slice(0, 120),
+      experience: result.experience.slice(0, 100),
+      domain: result.domain.slice(0, 100),
+      skills: result.skills
+        .map((s) => s.trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 12),
+    });
+  } catch {
+    return res
+      .status(503)
+      .json({ error: 'AI analysis unavailable. Enter the role and skills manually to continue.' });
+  }
+});
 const STATUSES = ['draft', 'published', 'archived'];
 
 router.post('/:id/evaluate', adminOnly, async (req, res, next) => {
@@ -220,6 +278,7 @@ function parseAssessmentBody(body: any, isUpdate: boolean) {
   }
   if (data.startAt && data.endAt && data.endAt <= data.startAt)
     errors.push('End time must be after start time');
+  if (typeof body.recordReplay === 'boolean') data.recordReplay = body.recordReplay;
   if (body.shuffleQuestions !== undefined) data.shuffleQuestions = !!body.shuffleQuestions;
   if (body.showResults !== undefined) data.showResults = !!body.showResults;
   if (body.allowedLanguages !== undefined) {
@@ -318,10 +377,17 @@ function parseAssessmentBody(body: any, isUpdate: boolean) {
           title: uq.title.trim(),
           statement: uq.statement.trim(),
           difficulty: ['easy', 'medium', 'hard'].includes(uq.difficulty) ? uq.difficulty : 'medium',
-          questionType: typeof uq.questionType === 'string' && uq.questionType ? uq.questionType : 'coding',
+          questionType:
+            typeof uq.questionType === 'string' && uq.questionType ? uq.questionType : 'coding',
           tags: Array.isArray(uq.tags) ? uq.tags.map(String) : [],
-          timeLimit: Number.isFinite(Number(uq.timeLimit)) && Number(uq.timeLimit) > 0 ? Number(uq.timeLimit) : 2,
-          memoryLimit: Number.isFinite(Number(uq.memoryLimit)) && Number(uq.memoryLimit) > 0 ? Number(uq.memoryLimit) : 256000,
+          timeLimit:
+            Number.isFinite(Number(uq.timeLimit)) && Number(uq.timeLimit) > 0
+              ? Number(uq.timeLimit)
+              : 2,
+          memoryLimit:
+            Number.isFinite(Number(uq.memoryLimit)) && Number(uq.memoryLimit) > 0
+              ? Number(uq.memoryLimit)
+              : 256000,
           starterCodes: Array.isArray(uq.starterCodes) ? uq.starterCodes : [],
           testCases: Array.isArray(uq.testCases) ? uq.testCases : [],
         });
@@ -640,9 +706,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       ...aq,
       question: {
         ...aq.question,
-        starterCodes: allowed.length
-          ? aq.question.starterCodes.filter((sc) => allowed.includes(sc.languageId))
-          : aq.question.starterCodes,
+        starterCodes: visibleStarters(aq.question, allowed),
       },
     }));
     if (assessment.shuffleQuestions) {
@@ -688,6 +752,7 @@ router.post('/:id/start', async (req: Request, res: Response) => {
       select: {
         id: true,
         timeLimitMinutes: true,
+        recordReplay: true,
         status: true,
         startAt: true,
         endAt: true,
@@ -739,6 +804,7 @@ router.post('/:id/start', async (req: Request, res: Response) => {
             assessmentId,
             candidateName,
             candidateUserId: req.user!.id,
+            recordReplay: assessment.recordReplay,
             attemptNumber:
               ((
                 await tx.assessmentSession.aggregate({
@@ -1071,7 +1137,8 @@ async function resolveUploadedQuestions(
   }
   return questions.map((q) => ({
     ...q,
-    questionId: Number(q.questionId) < 0 ? (idMap.get(Number(q.questionId)) ?? q.questionId) : q.questionId,
+    questionId:
+      Number(q.questionId) < 0 ? (idMap.get(Number(q.questionId)) ?? q.questionId) : q.questionId,
   }));
 }
 
@@ -1115,7 +1182,12 @@ router.post('/', adminOnly, async (req: Request, res: Response) => {
         select: { id: true },
       });
       if (questions?.length) {
-        const resolved = await resolveUploadedQuestions(tx, created.id, questions, uploadedQuestions);
+        const resolved = await resolveUploadedQuestions(
+          tx,
+          created.id,
+          questions,
+          uploadedQuestions,
+        );
         await tx.assessmentQuestion.createMany({
           data: questionRows(resolved).map((row) => ({
             ...row,

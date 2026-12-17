@@ -317,3 +317,38 @@ it('warns on the first two tab switches and submits on the third', async () => {
   expect(await screen.findByText('Test Auto-Submitted')).toBeInTheDocument();
   expect(services.recordTabSwitch).toHaveBeenCalledTimes(3);
 });
+
+it('shows function hints and restores edits when switching languages', async () => {
+  const user = userEvent.setup();
+  const starters = [
+    {
+      languageId: 71,
+      languageName: 'Python',
+      code: 'def solve(x): pass',
+      hint: 'Return an integer.',
+    },
+    { languageId: 62, languageName: 'Java', code: 'static int solve(int x) { return 0; }' },
+  ];
+  vi.mocked(services.getAssessment).mockResolvedValue({
+    ...assessment,
+    allowedLanguages: '[71,62]',
+    questions: [
+      {
+        ...assessment.questions[0],
+        question: { ...question, questionType: 'coding', starterCodes: starters },
+      },
+    ],
+  } as any);
+  vi.mocked(services.getSessionStatus).mockResolvedValue({ ...session, exists: true } as any);
+  renderExam();
+  const editor = await screen.findByLabelText('Code editor');
+  expect(editor).toHaveValue(starters[0].code);
+  expect(screen.getByText('Return an integer.')).toBeInTheDocument();
+  await user.clear(editor);
+  await user.type(editor, 'def solve(x): return x');
+  const select = screen.getByLabelText('Programming language');
+  await user.selectOptions(select, '62');
+  expect(editor).toHaveValue(starters[1].code);
+  await user.selectOptions(select, '71');
+  expect(editor).toHaveValue('def solve(x): return x');
+});

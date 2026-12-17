@@ -1,3 +1,4 @@
+import { useFirstRows } from '../../components/ui/motion';
 import { sortByCreatedAt } from '../../services/listSort';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 
 export default function QuestionBank() {
+  const rows = useFirstRows();
   const navigate = useNavigate();
   const client = useQueryClient();
   const bank = useQuery({
@@ -325,7 +327,7 @@ export default function QuestionBank() {
                   <th className="text-right px-6 py-3">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-surface-800/50">
+              <tbody ref={rows} className="divide-y divide-surface-800/50">
                 {visibleQuestions.map((q) => (
                   <tr key={q.id} className="hover:bg-surface-800/30 transition-colors">
                     <td className="px-6 py-3">

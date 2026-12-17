@@ -236,6 +236,7 @@ export default function AssessmentView() {
   }, [phase, user?.guest, refreshUser]);
 
   const [assessment, setAssessment] = useState<Assessment | null>(null);
+  const languageDrafts = useRef(new Map<string, string>());
   const [assessmentQuestions, setAssessmentQuestions] = useState<AssessmentQuestion[]>([]);
   const [questionStates, setQuestionStates] = useState<Map<number, QuestionState>>(new Map());
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -447,6 +448,7 @@ export default function AssessmentView() {
   }
 
   async function loadAssessment(id: number) {
+    languageDrafts.current.clear();
     hasSubmittedRef.current = false;
     isSubmittingRef.current = false;
     sessionIdRef.current = null;
@@ -473,7 +475,7 @@ export default function AssessmentView() {
           q.questionType === 'sql'
             ? q.starterCodes?.find((sc) => sc.languageId === 82)
             : (allowed
-                .map((l) => q.starterCodes?.find((sc) => sc.languageId === l.id))
+                .map((l) => q.starterCodes?.find((sc) => sc.languageId === l.id && !sc.fallback))
                 .find(Boolean) ?? q.starterCodes?.[0]);
         const defaultLang =
           q.questionType === 'sql'
@@ -675,13 +677,18 @@ export default function AssessmentView() {
 
     const starterCode = currentQuestion.starterCodes?.find((sc) => sc.languageId === langId);
     const currentCode = currentState?.code || '';
-    const isDefault = currentQuestion.starterCodes?.some((sc) => sc.code === currentCode);
+    if (currentState)
+      languageDrafts.current.set(currentQuestion.id + '-' + currentState.languageId, currentCode);
+    const saved = languageDrafts.current.get(currentQuestion.id + '-' + langId);
 
     updateState(currentQuestion.id, {
       languageId: langId,
       languageName: lang.name,
       monacoLang: lang.monacoLang,
-      code: isDefault && starterCode ? starterCode.code : currentCode,
+      code: saved ?? starterCode?.code ?? currentCode,
+      output: '',
+      testVerdicts: [],
+      isError: false,
     });
   }
 
@@ -698,6 +705,8 @@ export default function AssessmentView() {
     if (hasCustomInput) {
       try {
         const result = await runCode({
+          sessionId: sessionId ?? undefined,
+          questionId: currentQuestion.id,
           sourceCode: currentState.code,
           languageId: currentState.languageId,
           stdin: currentState.customInput,
@@ -732,6 +741,7 @@ export default function AssessmentView() {
     } else {
       try {
         const result = await runTests({
+          sessionId: sessionId ?? undefined,
           sourceCode: currentState.code,
           languageId: currentState.languageId,
           questionId: currentQuestion.id,
@@ -880,7 +890,7 @@ export default function AssessmentView() {
     if (running) {
       return (
         <div className="flex items-center gap-2 text-surface-400 p-3">
-          <div className="w-4 h-4 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+          <span aria-hidden="true" className="h-1 w-8 bg-surface-700 rounded" />
           Running...
         </div>
       );
@@ -977,6 +987,9 @@ export default function AssessmentView() {
     return null;
   }
 
+  const functionHint = currentQuestion?.starterCodes?.find(
+    (s) => s.languageId === currentState?.languageId,
+  )?.hint;
   const availableLangs = assessment
     ? currentQuestion?.questionType === 'sql'
       ? LANGUAGES.filter((l) => l.id === 82)
@@ -988,7 +1001,13 @@ export default function AssessmentView() {
     return (
       <div className="min-h-screen bg-surface-950 flex items-center justify-center">
         <div className="text-center">
-          <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <div aria-hidden="true" className="loading-lines">
+            <div>
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
           <p className="text-surface-400">Loading assessment...</p>
         </div>
       </div>
@@ -1059,16 +1078,11 @@ export default function AssessmentView() {
   if (phase === 'pre-test' && assessment) {
     return (
       <div className="min-h-screen bg-surface-950 flex items-center justify-center p-4">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary-600/10 rounded-full blur-3xl" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-primary-400/5 rounded-full blur-3xl" />
-        </div>
-
         <div className="relative w-full max-w-xl animate-fade-in">
           <div className="card">
             {/* Header */}
             <div className="flex items-center gap-3 mb-6">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-lg shadow-primary-600/30">
+              <div className="w-12 h-12 rounded-xl bg-primary-600 flex items-center justify-center">
                 <Code2 className="w-6 h-6 text-on-accent" />
               </div>
               <div>
@@ -1141,6 +1155,12 @@ export default function AssessmentView() {
                 <BookOpen className="w-4 h-4 text-primary-600" />
                 <h3 className="text-sm font-semibold text-white">Instructions</h3>
               </div>
+              {assessment.recordReplay && (
+                <p className="card text-sm text-amber-200">
+                  Code replay is enabled. Saved code revisions and run outcomes are recorded for
+                  administrator review.
+                </p>
+              )}
               {assessment.instructions && (
                 <div className="text-sm text-surface-300 space-y-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_strong]:text-white mb-3">
                   <ReactMarkdown>{assessment.instructions}</ReactMarkdown>
@@ -1197,10 +1217,6 @@ export default function AssessmentView() {
   if (phase === 'review' && assessment) {
     return (
       <div className="min-h-screen bg-surface-950 flex items-center justify-center p-4">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-amber-600/5 rounded-full blur-3xl" />
-        </div>
-
         <div
           className="relative w-full max-w-lg animate-fade-in"
           role="dialog"
@@ -1328,10 +1344,6 @@ export default function AssessmentView() {
   if (phase === 'submitted') {
     return (
       <div className="min-h-screen bg-surface-950 flex items-center justify-center p-4">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/3 left-1/3 w-96 h-96 bg-emerald-600/5 rounded-full blur-3xl" />
-        </div>
-
         <div className="relative w-full max-w-md animate-fade-in">
           <div className="card text-center">
             {autoSubmitReason === 'tab-switch' ? (
@@ -1400,7 +1412,7 @@ export default function AssessmentView() {
       {/* TOP HEADER BAR */}
       <header className="exam-header flex-none h-14 bg-surface-900 border-b border-surface-800 flex items-center px-4 z-30">
         <div className="exam-brand flex items-center gap-2.5 min-w-[180px]">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-lg bg-primary-600 flex items-center justify-center">
             <Code2 className="w-4 h-4 text-on-accent" />
           </div>
           <span className="text-sm font-bold text-white tracking-tight">Wissen Code</span>
@@ -1463,7 +1475,7 @@ export default function AssessmentView() {
         aria-valuenow={timeLeft}
       >
         <div
-          className={`h-full transition-all duration-1000 ease-linear ${isTimeLow ? 'bg-red-500' : timeFraction < 0.25 ? 'bg-amber-500' : 'bg-primary-500'}`}
+          className={`h-full transition-colors ${isTimeLow ? 'bg-red-500' : timeFraction < 0.25 ? 'bg-amber-500' : 'bg-primary-500'}`}
           style={{ width: `${Math.max(0, Math.min(1, timeFraction)) * 100}%` }}
         />
       </div>
@@ -1710,6 +1722,7 @@ export default function AssessmentView() {
                 <div className="flex items-center gap-3">
                   <select
                     value={currentState.languageId}
+                    aria-label="Programming language"
                     onChange={(e) => handleLanguageChange(parseInt(e.target.value))}
                     className="bg-surface-800 border border-surface-700 rounded-md px-2.5 py-1 text-sm text-surface-200 focus:outline-none focus:ring-1 focus:ring-primary-500"
                   >
@@ -1733,6 +1746,11 @@ export default function AssessmentView() {
                 </div>
               </div>
 
+              {functionHint && (
+                <p className="flex-none px-4 py-2 text-xs text-surface-300 border-b border-surface-800">
+                  {functionHint}
+                </p>
+              )}
               <div ref={codingPanelsRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <div className="min-h-0 overflow-hidden" style={{ flex: `0 1 ${editorHeight}%` }}>
                   <Editor
@@ -1883,7 +1901,7 @@ export default function AssessmentView() {
                         setCurrentQuestionIndex(idx);
                         setShowOverview(false);
                       }}
-                      className={`w-full aspect-square rounded-lg flex items-center justify-center text-sm font-medium transition-all hover:scale-105 ${bg}`}
+                      className={`w-full aspect-square rounded-lg flex items-center justify-center text-sm font-medium transition-colors ${bg}`}
                     >
                       {idx + 1}
                     </button>
@@ -1955,7 +1973,13 @@ export default function AssessmentView() {
       {submitting && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center">
           <div className="card text-center max-w-sm">
-            <div className="w-16 h-16 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+            <div aria-hidden="true" className="loading-lines">
+              <div>
+                <i />
+                <i />
+                <i />
+              </div>
+            </div>
             <h3 className="text-lg font-bold text-white mb-2">Submitting Test</h3>
             <p className="text-surface-400 text-sm">
               Running your code against all test cases. This may take a moment...

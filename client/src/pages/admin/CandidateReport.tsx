@@ -1,3 +1,5 @@
+import { Figure, useFirstRows } from '../../components/ui/motion';
+import CodeReplay from './CodeReplay';
 import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -32,6 +34,7 @@ interface FailedCase {
 }
 
 interface ReportQuestion {
+  replayId?: number;
   question_id: number;
   title: string;
   language: string;
@@ -97,6 +100,7 @@ interface ReportDataType {
 }
 
 export default function CandidateReport() {
+  const rows = useFirstRows();
   const { candidateName, assessmentId } = useParams();
   const { role } = useAuth();
   const navigate = useNavigate();
@@ -176,7 +180,13 @@ export default function CandidateReport() {
   if (loading) {
     return (
       <div className="text-center py-24">
-        <div className="w-10 h-10 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+        <div aria-hidden="true" className="loading-lines">
+          <div>
+            <i />
+            <i />
+            <i />
+          </div>
+        </div>
         <p className="text-surface-500 text-sm">Loading report...</p>
       </div>
     );
@@ -286,7 +296,7 @@ export default function CandidateReport() {
       </section>
 
       {/* KEY NUMBERS */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="metric-strip">
         <StatTile
           icon={Target}
           label="Marks"
@@ -351,7 +361,7 @@ export default function CandidateReport() {
                 <th className="text-right font-medium px-5 py-2.5 sm:w-40">Score</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-surface-800">
+            <tbody ref={rows} className="divide-y divide-surface-800">
               {questions.map((q, i) => (
                 <tr
                   key={q.question_id}
@@ -448,7 +458,6 @@ function Detail({ label, value, wide }: { label: string; value: React.ReactNode;
 }
 
 function StatTile({
-  icon: Icon,
   label,
   value,
   hint,
@@ -459,15 +468,12 @@ function StatTile({
   hint: string;
 }) {
   return (
-    <div className="card p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-surface-500 uppercase tracking-wider">
-          {label}
-        </span>
-        <Icon className="w-4 h-4 text-surface-500" />
+    <div className="metric">
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">
+        <Figure>{value}</Figure>
       </div>
-      <div className="text-2xl font-bold text-white tabular-nums mt-1.5">{value}</div>
-      <div className="text-xs text-surface-500 mt-0.5">{hint}</div>
+      <div className="metric-note">{hint}</div>
     </div>
   );
 }
@@ -697,6 +703,7 @@ function QuestionCard({ q, index }: { q: ReportQuestion; index: number }) {
 
       <div className="px-5 pb-5 pt-1">
         <CodeViewer code={q.code} language={q.language} />
+        {q.replayId && <CodeReplay key={q.replayId} id={q.replayId} />}
       </div>
     </div>
   );

@@ -15,6 +15,57 @@ const LARGE_PASTE_CHARS = 100;
 // All routes in this file require admin role
 router.use(adminOnly);
 
+router.get('/replay/:submissionId', async (req, res, next) => {
+  try {
+    const id = Number(req.params.submissionId);
+    if (!Number.isSafeInteger(id)) return res.sendStatus(400);
+    const sub = await prisma.submission.findUnique({
+      where: { id },
+      select: {
+        code: true,
+        languageId: true,
+        questionId: true,
+        session: {
+          select: {
+            id: true,
+            startedAt: true,
+            finishedAt: true,
+            recordReplay: true,
+            invalidatedAt: true,
+          },
+        },
+      },
+    });
+    const session = sub?.session;
+    if (!sub || !session?.recordReplay || session.invalidatedAt || !session.finishedAt)
+      return res.sendStatus(404);
+    const after = Number(req.query.after ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) return res.sendStatus(400);
+    const frames = await prisma.replayFrame.findMany({
+      where: { sessionId: session.id, questionId: sub.questionId, id: { gt: after } },
+      orderBy: { id: 'asc' },
+      take: 101,
+    });
+    const more = frames.length > 100;
+    const items = frames.slice(0, 100).map((f) => ({
+      code: f.code,
+      languageId: f.languageId,
+      label: f.label,
+      ms: f.recordedAt.getTime() - session.startedAt.getTime(),
+    }));
+    if (!more)
+      items.push({
+        code: sub.code,
+        languageId: sub.languageId,
+        label: 'Submitted',
+        ms: session.finishedAt.getTime() - session.startedAt.getTime(),
+      });
+    res.json({ items, after: more ? frames[99].id : null });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // GET /api/admin/reports/submissions/:assessmentId
 // Lists all candidates who submitted for a given assessment
 router.get('/submissions/:assessmentId', async (req: Request, res: Response) => {
@@ -395,7 +446,7 @@ export async function buildReportData(
       ...(candidateUserId ? { candidateUserId } : {}),
     },
     orderBy: { startedAt: 'desc' },
-    select: { id: true, candidateUserId: true, gradingStatus: true },
+    select: { id: true, candidateUserId: true, recordReplay: true, gradingStatus: true },
   });
   if (candidateUserId && !target) return null;
   // Fetch assessment
@@ -415,7 +466,7 @@ export async function buildReportData(
       ...(target?.candidateUserId ? { sessionId: target.id } : {}),
     },
     include: {
-      question: { select: { id: true, title: true } },
+      question: { select: { id: true, title: true, questionType: true } },
       testCaseResults: {
         include: {
           testCase: {
@@ -502,6 +553,9 @@ export async function buildReportData(
 
     return {
       question_id: sub.questionId,
+      submissionId: ['coding', 'sql', 'debugging'].includes(sub.question.questionType)
+        ? sub.id
+        : undefined,
       title: sub.question?.title || `Question ${sub.questionId}`,
       language: sub.languageName,
       testcases_passed: passed,
@@ -556,6 +610,7 @@ export async function buildReportData(
       const q = questions.find((x) => x.question_id === eq.questionId);
       return {
         question_id: eq.questionId,
+        replayId: target?.recordReplay ? q?.submissionId : undefined,
         title: eq.title,
         language: q?.language ?? '—',
         testcases_passed: q?.testcases_passed ?? 0,

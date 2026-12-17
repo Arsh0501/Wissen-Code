@@ -100,6 +100,7 @@ model Assessment {
   status           String    @default("published") // "draft" | "published" | "archived"
   startAt          DateTime? // Candidates can start only after this (null = anytime)
   endAt            DateTime? // Candidates can start only before this (null = no deadline)
+  recordReplay Boolean @default(false)
   shuffleQuestions Boolean   @default(false)
   allowedLanguages String    @default("[]") // JSON array of Judge0 language IDs; empty = all
   questionCount    Int?
@@ -184,6 +185,8 @@ model AssessmentSession {
 
   assessment      Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   drafts          DraftAnswer[]
+  recordReplay Boolean @default(false)
+  replayFrames ReplayFrame[]
   tabSwitches     TabSwitchEvent[]
   pasteEvents     PasteEvent[]
 
@@ -605,4 +608,17 @@ model AssessmentRestart {
   candidate             User       @relation(fields: [candidateUserId], references: [id], onDelete: Cascade)
 
   @@index([assessmentId, candidateUserId, createdAt])
+}
+
+model ReplayFrame {
+  id Int @id @default(autoincrement())
+  sessionId Int
+  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questionId Int
+  languageId Int
+  code String
+  label String
+  recordedAt DateTime @default(now())
+
+  @@index([sessionId, questionId, id])
 }

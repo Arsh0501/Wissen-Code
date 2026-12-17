@@ -1,3 +1,4 @@
+import { useIndicator } from '../../components/ui/motion';
 import BulkTestCaseImport from '../../components/questions/BulkTestCaseImport';
 import { useTheme } from '../../context/ThemeContext';
 import { useEffect, useRef, useState } from 'react';
@@ -62,6 +63,8 @@ const LANGUAGES = [
 ];
 
 export default function QuestionForm() {
+  const types = useIndicator<HTMLDivElement>();
+  const tabs = useIndicator<HTMLDivElement>();
   const { theme } = useTheme();
   const { id } = useParams();
   const navigate = useNavigate();
@@ -468,22 +471,13 @@ export default function QuestionForm() {
             )}
           </div>
         )}
-        <div
-          className="mb-6 inline-flex gap-1 rounded-xl border border-surface-700 bg-surface-900 p-1"
-          role="group"
-          aria-label="Question type"
-        >
+        <div ref={types} className="tab-rail mb-6 w-fit" role="group" aria-label="Question type">
           {(['coding', 'mcq'] as const).map((type) => (
             <button
               type="button"
               key={type}
               aria-pressed={questionType === type}
-              className={
-                'rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors ' +
-                (questionType === type
-                  ? 'bg-primary-600 text-on-accent shadow-sm'
-                  : 'text-surface-400 hover:bg-primary-500/10')
-              }
+              className="filter-tab"
               onClick={() => {
                 setQuestionType(type);
                 setActiveTab('details');
@@ -508,16 +502,13 @@ export default function QuestionForm() {
         </div>
         {/* Tabs */}
         {questionType !== 'mcq' && (
-          <div className="flex flex-wrap gap-1 mb-6 bg-surface-900 rounded-xl p-1 w-fit">
+          <div ref={tabs} className="tab-rail mb-6">
             {(['details', 'testcases', 'starter'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
-                  activeTab === tab
-                    ? 'bg-primary-600 text-on-accent shadow-lg'
-                    : 'text-surface-400 hover:text-on-accent hover:bg-surface-800'
-                }`}
+                className="filter-tab disabled:opacity-40 disabled:cursor-not-allowed"
+                data-active={activeTab === tab}
               >
                 {tab === 'details' && 'Question Details'}
                 {tab === 'testcases' && `Test Cases (${testCases.length})`}

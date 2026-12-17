@@ -13,6 +13,7 @@ export default function AppShell() {
   const section = pathname.split('/')[2] || (pathname === '/profile' ? 'profile' : 'dashboard');
   return (
     <div
+      data-calm={/^\/admin\/interviews\/\d+/.test(pathname) || undefined}
       className="workspace-shell h-dvh w-full bg-surface-950 flex overflow-hidden"
       data-section={section}
     >

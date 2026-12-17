@@ -8,6 +8,7 @@ import App from './app/App';
 import { ThemeProvider } from './context/ThemeContext';
 import './styles/index.css';
 import './styles/platform.css';
+import './styles/refinement.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

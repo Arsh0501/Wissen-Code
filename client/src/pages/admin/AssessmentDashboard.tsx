@@ -1,3 +1,4 @@
+import { useIndicator, useFirstRows } from '../../components/ui/motion';
 import DashboardInterviews from '../../components/dashboard/DashboardInterviews';
 import { sortByCreatedAt } from '../../services/listSort';
 import { useState } from 'react';
@@ -28,6 +29,8 @@ import {
 } from 'lucide-react';
 
 export default function AssessmentDashboard() {
+  const rail = useIndicator<HTMLElement>();
+  const rows = useFirstRows();
   const dashboard = useQuery({
     queryKey: ['assessment-dashboard'],
     queryFn: getDashboard,
@@ -58,11 +61,7 @@ export default function AssessmentDashboard() {
   const visible = showAllAssessments ? sortedAssessments : sortedAssessments.slice(0, 5);
 
   return (
-    <AdminLayout
-      maxWidth="w-full max-w-none"
-      title="Assessment Dashboard"
-      eyebrow={null}
-    >
+    <AdminLayout maxWidth="w-full max-w-none" title="Assessment Dashboard" eyebrow={null}>
       {error ? (
         <div role="alert" className="card text-center text-red-600">
           <p>{error}</p>
@@ -90,15 +89,15 @@ export default function AssessmentDashboard() {
             }}
           />
           <div>
-            <h2 className="text-sm font-semibold text-surface-200 mb-3">Overview</h2>
+            <h2 className="sr-only">Overview</h2>
             {/* KPI row */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="metric-strip">
               <StatCard
                 label="Assessments"
                 tone="bg-primary-500/10 text-primary-700"
                 icon={ClipboardList}
                 value={data.totals.assessments}
-                hint={`${data.totals.published} published · ${data.totals.drafts} draft · ${data.totals.questions} questions`}
+                hint={`${data.totals.questions} questions`}
               />
               <StatCard
                 label="Candidates started"
@@ -129,10 +128,7 @@ export default function AssessmentDashboard() {
           </div>
 
           {/* Assessment management */}
-          <section
-            aria-labelledby="dashboard-assessments-title"
-            className="card p-0 overflow-hidden"
-          >
+          <section aria-labelledby="dashboard-assessments-title" className="dashboard-list">
             <div className="flex items-center justify-between px-5 py-4 border-b border-surface-800">
               <h2
                 id="dashboard-assessments-title"
@@ -147,11 +143,8 @@ export default function AssessmentDashboard() {
                 Manage all →
               </Link>
             </div>
-            <div className="flex items-center gap-3 px-5 py-3 border-b border-surface-800">
-              <nav
-                aria-label="Assessment status filters"
-                className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-              >
+            <div className="list-controls">
+              <nav ref={rail} aria-label="Assessment status filters" className="tab-rail">
                 {['all', 'draft', 'active', 'scheduled', 'completed', 'expired'].map((status) => {
                   const count =
                     status === 'all'
@@ -162,16 +155,12 @@ export default function AssessmentDashboard() {
                       key={status}
                       aria-pressed={filter === status}
                       onClick={() => setFilter(status)}
-                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${filter === status ? 'bg-primary-500/10 text-primary-700' : 'text-surface-500 hover:bg-surface-950 hover:text-surface-200'}`}
+                      className="filter-tab"
                     >
                       <span className="capitalize">
                         {status === 'all' ? 'All assessments' : status}
                       </span>
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 tabular-nums ${filter === status ? 'bg-primary-500/10' : 'bg-surface-800/70'}`}
-                      >
-                        {count}
-                      </span>
+                      <span className={status === 'all' ? 'sr-only' : 'tab-total'}>{count}</span>
                     </button>
                   );
                 })}
@@ -234,7 +223,7 @@ export default function AssessmentDashboard() {
                       <th className="px-5 py-3" />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-surface-800/60">
+                  <tbody ref={rows} className="divide-y divide-surface-800/60">
                     {visible.map((a) => (
                       <tr key={a.id} className="hover:bg-surface-800/30">
                         <td className="px-5 py-4 min-w-[260px] max-w-[340px]">
@@ -253,7 +242,7 @@ export default function AssessmentDashboard() {
                         </td>
                         <td className="px-3 py-3">
                           <span
-                            className={`badge capitalize ${lifecycle(a) === 'active' ? 'bg-emerald-500/10 text-emerald-700' : lifecycle(a) === 'scheduled' ? 'bg-primary-500/10 text-primary-700' : lifecycle(a) === 'expired' ? 'bg-amber-500/10 text-amber-700' : 'bg-surface-800 text-surface-400'}`}
+                            className={`status-dot capitalize ${lifecycle(a) === 'active' ? 'bg-emerald-500/10 text-emerald-700' : lifecycle(a) === 'scheduled' ? 'bg-primary-500/10 text-primary-700' : lifecycle(a) === 'expired' ? 'bg-amber-500/10 text-amber-700' : 'bg-surface-800 text-surface-400'}`}
                           >
                             {lifecycle(a)}
                           </span>
@@ -281,7 +270,7 @@ export default function AssessmentDashboard() {
                         <td className="px-5 py-3 text-right">
                           <Link
                             to={`/admin/submissions/${a.id}`}
-                            className="btn-ghost text-xs px-2 py-1"
+                            className="btn-ghost row-action text-xs px-2 py-1"
                           >
                             <Users className="w-3.5 h-3.5" /> Results
                           </Link>
