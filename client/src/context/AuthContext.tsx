@@ -55,6 +55,7 @@ interface AuthContextType {
   signInWithToken: (user: AuthUser, token: string, refreshToken?: string) => void;
   logout: () => void;
   updateProfile: (updates: Pick<AuthUser, 'name'>) => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -77,13 +78,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const signInWithToken = useCallback((nextUser: AuthUser, token: string, refreshToken?: string) => {
-    setAuthError(null);
-    if (refreshToken) localStorage.setItem('wissen-refresh-token', refreshToken);
-    else localStorage.removeItem('wissen-refresh-token');
-    setUser(nextUser);
-    persistUser(nextUser, token);
-  }, []);
+  const signInWithToken = useCallback(
+    (nextUser: AuthUser, token: string, refreshToken?: string) => {
+      setAuthError(null);
+      if (refreshToken) localStorage.setItem('wissen-refresh-token', refreshToken);
+      else localStorage.removeItem('wissen-refresh-token');
+      setUser(nextUser);
+      persistUser(nextUser, token);
+    },
+    [],
+  );
 
   const logout = useCallback(async () => {
     try {
@@ -100,6 +104,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = await api.put('/profile', updates);
     setUser(data.user);
     persistUser(data.user, data.token);
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    const { data } = await api.get('/auth/me');
+    setUser(data.user);
+    persistUser(data.user, localStorage.getItem(TOKEN_KEY));
   }, []);
 
   // Validate token on mount
@@ -129,8 +139,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithToken,
       logout,
       updateProfile,
+      refreshUser,
     }),
-    [user, authError, login, signInWithToken, logout, updateProfile],
+    [user, authError, login, signInWithToken, logout, updateProfile, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

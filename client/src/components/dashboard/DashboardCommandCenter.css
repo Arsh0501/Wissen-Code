@@ -1,0 +1,13 @@
+.command-center {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.command-center h2 {
+  font-size: clamp(1.25rem, 1.65vw, 1.5rem);
+  line-height: 1.3;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}

@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import type { Prisma } from '@prisma/client';
 import crypto from 'crypto';
-import prisma from '../prisma';
-import { sendOtpMail } from '../platform/verification-mail';
+import prisma from '../database/prisma';
+import { sendOtpMail } from '../platform/mail/verification-mail';
 import { authenticate, signToken } from '../middleware/auth';
-import { accessRoles, type AccessRole } from '../platform/permissions';
+import { accessRoles, type AccessRole } from '../platform/auth/permissions';
+import { promoteSubmittedGuest } from '../services/assessments/guest-completion';
 
 const router = Router();
 
@@ -13,7 +15,7 @@ const REFRESH_TOKEN_EXPIRY_DAYS = 7;
 
 /**
  * Helper to generate a refresh token and create a session.
- * Enforces one-device policy: Invalidates any previous sessions for this user.
+ * Enforces one-device policy: Rejects new candidate logins without changing active sessions.
  */
 export async function createSessionForUser(
   userId: number,
@@ -21,8 +23,10 @@ export async function createSessionForUser(
   name: string,
   role: string,
   guest = false,
+  guestAssessmentId?: number,
+  transaction?: Prisma.TransactionClient,
 ) {
-  return prisma.$transaction(async (tx) => {
+  const create = async (tx: Prisma.TransactionClient) => {
     if (!accessRoles.includes(role as AccessRole)) {
       return { error: 'This account role is no longer supported. Contact an administrator.' };
     }
@@ -31,36 +35,36 @@ export async function createSessionForUser(
     await tx.userSession.deleteMany({
       where: { userId, expiresAt: { lte: new Date() } },
     });
-    if (
-      role === 'candidate' &&
-      (await tx.userSession.findFirst({ where: { userId } }))
-    ) {
+    if (role === 'candidate' && (await tx.userSession.findFirst({ where: { userId } }))) {
       return {
-        error:
-          'Active session detected on another device. Please log out from that device first.',
+        error: 'Active session detected on another device. Please log out from that device first.',
       };
     }
     const refreshToken = crypto.randomBytes(40).toString('hex');
     const session = await tx.userSession.create({
       data: {
         userId,
+        guestAssessmentId,
         refreshToken: hashRefreshToken(refreshToken),
         expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRY_DAYS * 86400000),
       },
     });
-    const finalRole = (role === 'interviewer' ? 'interviewer' : role === 'candidate' ? 'candidate' : 'admin');
+    const finalRole =
+      role === 'interviewer' ? 'interviewer' : role === 'candidate' ? 'candidate' : 'admin';
     const authUser = {
       id: userId,
       email,
       name,
       role: finalRole as 'admin' | 'candidate' | 'interviewer',
-      accessRole: role as import('../platform/permissions').AccessRole,
+      accessRole: role as import('../platform/auth/permissions').AccessRole,
       sessionId: session.id,
       guest,
+      guestAssessmentId,
     };
     const accessToken = signToken(authUser);
     return { token: accessToken, accessToken, refreshToken, user: authUser };
-  });
+  };
+  return transaction ? create(transaction) : prisma.$transaction(create);
 }
 export function hashRefreshToken(token: string) {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -83,26 +87,20 @@ router.post('/register', async (req: Request, res: Response) => {
       !email.trim() ||
       !password
     ) {
-      return res
-        .status(400)
-        .json({ error: 'name, email and password are required' });
+      return res.status(400).json({ error: 'name, email and password are required' });
     }
     if (!EMAIL_RE.test(email)) {
       return res.status(400).json({ error: 'Invalid email address' });
     }
     if (password.length < 8) {
-      return res
-        .status(400)
-        .json({ error: 'Password must be at least 8 characters' });
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
 
     const existing = await prisma.user.findUnique({
       where: { email: email.toLowerCase() },
     });
     if (existing) {
-      return res
-        .status(409)
-        .json({ error: 'An account with this email already exists' });
+      return res.status(409).json({ error: 'An account with this email already exists' });
     }
 
     const finalRole = role;
@@ -117,12 +115,7 @@ router.post('/register', async (req: Request, res: Response) => {
       },
     });
 
-    const sessionData = await createSessionForUser(
-      user.id,
-      user.email,
-      user.name,
-      user.role,
-    );
+    const sessionData = await createSessionForUser(user.id, user.email, user.name, user.role);
     if ('error' in sessionData) {
       return res.status(403).json({ error: sessionData.error });
     }
@@ -141,19 +134,14 @@ router.post('/register', async (req: Request, res: Response) => {
 router.post('/login', async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
-    if (
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      !email.trim() ||
-      !password
-    ) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'email and password are required' });
     }
 
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
+      where: { email: email.trim().toLowerCase() },
     });
-    if (!user || user.isGuest) {
+    if (!user) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
@@ -162,14 +150,41 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const sessionData = await createSessionForUser(
-      user.id,
-      user.email,
-      user.name,
-      user.role,
-    );
-    if ('error' in sessionData) {
-      return res.status(403).json({ error: sessionData.error });
+    const sessionData = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      const current = await tx.user.findUnique({ where: { id: user.id } });
+      // Do not authenticate an old password if it was changed while bcrypt ran.
+      if (!current || current.password !== user.password)
+        return { error: 'Invalid email or password', status: 401 };
+      const session = await createSessionForUser(
+        current.id,
+        current.email,
+        current.name,
+        current.role,
+        current.isGuest,
+        undefined,
+        tx,
+      );
+      if ('error' in session) return { ...session, status: 403 };
+      if (current.isGuest && current.role === 'candidate') {
+        // A successful bcrypt check proves that this legacy guest owns the stored credentials.
+        // Only recover after the single-device check succeeds; blocked logins change nothing.
+        await tx.user.update({ where: { id: current.id }, data: { guestPasswordSet: true } });
+        const completed = await tx.assessmentSession.findFirst({
+          where: { candidateUserId: current.id, invalidatedAt: null, finishedAt: { not: null } },
+          select: { id: true },
+        });
+        if (completed) {
+          await promoteSubmittedGuest(tx, completed.id);
+          const authUser = { ...session.user, guest: false, guestAssessmentId: undefined };
+          const token = signToken(authUser);
+          return { ...session, user: authUser, token, accessToken: token };
+        }
+      }
+      return session;
+    });
+    if ('status' in sessionData) {
+      return res.status(sessionData.status).json({ error: sessionData.error });
     }
     res.json(sessionData);
   } catch (error) {
@@ -182,10 +197,7 @@ router.post('/login', async (req: Request, res: Response) => {
 router.post('/refresh', async (req: Request, res: Response) => {
   try {
     const { refreshToken } = req.body;
-    if (
-      typeof refreshToken !== 'string' ||
-      !/^[a-f0-9]{80}$/.test(refreshToken)
-    ) {
+    if (typeof refreshToken !== 'string' || !/^[a-f0-9]{80}$/.test(refreshToken)) {
       return res.status(400).json({ error: 'Refresh token is required' });
     }
 
@@ -200,9 +212,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
 
     if (new Date() > session.expiresAt) {
       await prisma.userSession.delete({ where: { id: session.id } });
-      return res
-        .status(401)
-        .json({ error: 'Refresh token expired. Please log in again.' });
+      return res.status(401).json({ error: 'Refresh token expired. Please log in again.' });
     }
 
     // Optional: Token Rotation - Delete old session, issue new one
@@ -212,9 +222,10 @@ router.post('/refresh', async (req: Request, res: Response) => {
       email: session.user.email,
       name: session.user.name,
       role: session.user.role as 'admin' | 'candidate' | 'interviewer',
-      accessRole: session.user
-        .role as import('../platform/permissions').AccessRole,
+      accessRole: session.user.role as import('../platform/auth/permissions').AccessRole,
       sessionId: session.id,
+      guest: session.user.isGuest,
+      guestAssessmentId: session.guestAssessmentId ?? undefined,
     };
 
     const newAccessToken = signToken(authUser);
@@ -299,8 +310,7 @@ const handleUpdateProfile = async (req: Request, res: Response) => {
     // Explicitly disallow changing the email address
     if (
       email !== undefined &&
-      (typeof email !== 'string' ||
-        email.trim().toLowerCase() !== currentUser.email.toLowerCase())
+      (typeof email !== 'string' || email.trim().toLowerCase() !== currentUser.email.toLowerCase())
     ) {
       return res.status(400).json({ error: 'Email address cannot be changed' });
     }
@@ -313,8 +323,7 @@ const handleUpdateProfile = async (req: Request, res: Response) => {
       where: { name: name.trim(), NOT: { id: userId } },
       select: { id: true },
     });
-    if (conflict)
-      return res.status(409).json({ error: 'This name is already in use' });
+    if (conflict) return res.status(409).json({ error: 'This name is already in use' });
 
     const updatedUser = await prisma.$transaction(async (tx) => {
       // Assessment records currently use display names as their candidate key.
@@ -348,8 +357,7 @@ const handleUpdateProfile = async (req: Request, res: Response) => {
       email: updatedUser.email,
       name: updatedUser.name,
       role: updatedUser.role as 'admin' | 'candidate' | 'interviewer',
-      accessRole:
-        updatedUser.role as import('../platform/permissions').AccessRole,
+      accessRole: updatedUser.role as import('../platform/auth/permissions').AccessRole,
       sessionId: req.user!.sessionId,
       guest: updatedUser.isGuest,
     };
@@ -386,15 +394,11 @@ const handleUpdatePassword = async (req: Request, res: Response) => {
       !currentPassword ||
       !newPassword
     ) {
-      return res
-        .status(400)
-        .json({ error: 'currentPassword and newPassword are required' });
+      return res.status(400).json({ error: 'currentPassword and newPassword are required' });
     }
 
     if (newPassword.length < 8) {
-      return res
-        .status(400)
-        .json({ error: 'New password must be at least 8 characters' });
+      return res.status(400).json({ error: 'New password must be at least 8 characters' });
     }
 
     const user = await prisma.user.findUnique({
@@ -417,10 +421,7 @@ const handleUpdatePassword = async (req: Request, res: Response) => {
     });
     await prisma.userSession.deleteMany({ where: { userId } });
     try {
-      (await import('../socket'))
-        .getIO()
-        .in(`auth:user:${userId}`)
-        .disconnectSockets(true);
+      (await import('../socket')).getIO().in(`auth:user:${userId}`).disconnectSockets(true);
     } catch {}
     res.json({ success: true, message: 'Password updated. Sign in again.' });
   } catch (error) {

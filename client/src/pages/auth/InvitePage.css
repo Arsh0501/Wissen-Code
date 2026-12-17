@@ -1,0 +1,24 @@
+.login-split.invite-auth .auth-form-area > div {
+  max-width: 540px;
+}
+.login-split.invite-auth .invite-welcome h1 {
+  font-size: clamp(30px, 3vw, 38px);
+  font-weight: 750;
+  letter-spacing: -1.7px;
+  line-height: 1.15;
+}
+.login-split.invite-auth .auth-form-area h2 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+}
+.login-split.invite-auth .invite-welcome .btn-primary {
+  min-height: 52px;
+  border-radius: 13px;
+}
+@media (max-width: 650px) {
+  .login-split.invite-auth .invite-welcome h1 {
+    font-size: 30px;
+    letter-spacing: -1px;
+  }
+}

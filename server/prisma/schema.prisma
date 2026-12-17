@@ -16,11 +16,14 @@ model User {
   password  String   // bcrypt hash
   role      String   @default("candidate") // "admin" | "interviewer" | "candidate"
   emailVerifiedAt DateTime?
-  isGuest   Boolean  @default(false) // joined through an invite link; no usable password
+  isGuest   Boolean  @default(false) // invitation account pending its first assessment submission
+  guestPasswordSet Boolean @default(false) // guest explicitly created reusable login credentials
   createdAt DateTime @default(now())
 
   inviteRedemptions InviteRedemption[]
   sessions          UserSession[]
+  assessmentRestarts AssessmentRestart[]
+  guestParticipations GuestAssessmentParticipation[]
   interviewedInterviews Interview[] @relation("InterviewerInterviews")
   candidateInterviews   Interview[] @relation("CandidateInterviews")
   interviewNotes        InterviewNote[]
@@ -29,6 +32,7 @@ model User {
 
 model UserSession {
   id           Int      @id @default(autoincrement())
+  guestAssessmentId Int?
   userId       Int
   refreshToken String   @unique
   expiresAt    DateTime
@@ -38,9 +42,10 @@ model UserSession {
 }
 
 model Question {
-  id           Int       @id @default(autoincrement())
-  ownerInterviewId Int? // null = reusable bank question; otherwise private to this interview
-  title        String
+  id                Int       @id @default(autoincrement())
+  ownerInterviewId  Int? // null = reusable bank question; otherwise private to this interview
+  ownerAssessmentId Int? // null = reusable bank question; otherwise private to this assessment
+  title             String
   questionType String @default("coding")
   settings     Json      @default("{}")
   statement    String    // Markdown text for problem statement
@@ -59,6 +64,7 @@ model Question {
   interviewSubmissions InterviewSubmission[]
   activeInInterviews   Interview[]
   @@index([ownerInterviewId])
+  @@index([ownerAssessmentId])
 }
 
 model StarterCode {
@@ -94,6 +100,7 @@ model Assessment {
   status           String    @default("published") // "draft" | "published" | "archived"
   startAt          DateTime? // Candidates can start only after this (null = anytime)
   endAt            DateTime? // Candidates can start only before this (null = no deadline)
+  recordReplay Boolean @default(false)
   shuffleQuestions Boolean   @default(false)
   allowedLanguages String    @default("[]") // JSON array of Judge0 language IDs; empty = all
   questionCount    Int?
@@ -111,6 +118,8 @@ model Assessment {
   questions        AssessmentQuestion[]
   submissions      Submission[]
   sessions         AssessmentSession[]
+  restarts AssessmentRestart[]
+  guestParticipations GuestAssessmentParticipation[]
   inviteLinks      InviteLink[]
 }
 
@@ -171,10 +180,13 @@ model AssessmentSession {
   startedAt       DateTime  @default(now())
   finishedAt      DateTime? // null = in progress, set on final submit
   gradingStatus String @default("pending")
+  invalidatedAt DateTime?
   gradingStartedAt DateTime?
 
   assessment      Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   drafts          DraftAnswer[]
+  recordReplay Boolean @default(false)
+  replayFrames ReplayFrame[]
   tabSwitches     TabSwitchEvent[]
   pasteEvents     PasteEvent[]
 
@@ -461,6 +473,8 @@ model InterviewEvent {
 
 
 model AIQuestionDraft {
+  requiresReferenceReview Boolean @default(false)
+  referenceVerification Json?
   id Int @id @default(autoincrement())
   authorId Int
   content Json
@@ -550,4 +564,61 @@ model OIDCIdentity {
   subject String
   userId Int
   @@unique([issuer, subject])
+}
+
+// One admission per guest email (User.email is unique) and assessment, across all invite links.
+model GuestAssessmentParticipation {
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  id Int @id @default(autoincrement())
+  userId Int
+  assessmentId Int
+  createdAt DateTime @default(now())
+
+  @@unique([userId, assessmentId])
+}
+
+// Keep revocation history even when the affected account is later deleted.
+model SessionRevocationAudit {
+  id Int @id @default(autoincrement())
+  actorUserId Int
+  targetUserId Int
+  revokedSessions Int
+  createdAt DateTime @default(now())
+
+  @@index([targetUserId, createdAt])
+}
+
+// Immutable administrator decisions; a pending grant authorizes one replacement.
+model AssessmentRestart {
+  id                    Int        @id @default(autoincrement())
+  assessmentId          Int
+  candidateUserId       Int
+  adminId               Int
+  adminEmail            String
+  candidateName         String
+  reason                String
+  allowClosed           Boolean    @default(false)
+  createdAt             DateTime   @default(now())
+  consumedSessionId     Int?       @unique
+  consumedAt            DateTime?
+  revokedAt             DateTime?
+  invalidatedSessionIds Json
+  assessment            Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  candidate             User       @relation(fields: [candidateUserId], references: [id], onDelete: Cascade)
+
+  @@index([assessmentId, candidateUserId, createdAt])
+}
+
+model ReplayFrame {
+  id Int @id @default(autoincrement())
+  sessionId Int
+  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questionId Int
+  languageId Int
+  code String
+  label String
+  recordedAt DateTime @default(now())
+
+  @@index([sessionId, questionId, id])
 }
